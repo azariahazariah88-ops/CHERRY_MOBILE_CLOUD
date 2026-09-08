@@ -1,0 +1,62 @@
+﻿
+=== login (83 hits) ===
+  L681: class InstallerLoginPage(ctk.CTkFrame):
+  L683:     Pre-setup login: Hardcoded to 'cherry' / 'cherry@123'.
+  L824:         self.pass_entry.bind("<Return>", lambda e: self.check_login())
+  L831:         # ΓöÇΓöÇ LOGIN Button (black, slightly smaller) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+  L832:         self.login_btn = ModernButton(
+  L834:             text="Γ¼ñ  LOGIN",
+  L840:             command=self.check_login
+  L842:         self.login_btn.pack(pady=(6, 4))
+
+=== setup_info (13 hits) ===
+  L2016:             cursor.execute("SELECT address FROM setup_info LIMIT 1")
+  L2021:             SetupDatabase.save_setup_info(company, address, new_pass, new_name)
+  L2060:             CREATE TABLE IF NOT EXISTS setup_info (
+  L2200:             cursor.execute("SELECT admin_name FROM setup_info LIMIT 1")
+  L2204:                 cursor.execute("ALTER TABLE setup_info ADD COLUMN admin_name TEXT")
+  L2437:             cursor.execute("SELECT COUNT(*) FROM setup_info")
+  L2445:     def save_setup_info(company_name, address, admin_password, admin_name):
+  L2450:         cursor.execute("DELETE FROM setup_info")
+
+=== app_data (4 hits) ===
+  L2036:     DB_FILE = "app_data.db"
+  L2210:         # Port existing tables from app_data.db to new separate DBs seamlessly
+  L2220:         """Safely transfers airgauge config from monolith app_data.db if it was there,
+  L2244:         """Safely transfers data from monolithic app_data.db out to the independent DBs."""
+
+=== admin_password (11 hits) ===
+  L1514:         stored_pass  = SetupDatabase.get_admin_password()
+  L2064:                 admin_password TEXT,
+  L2445:     def save_setup_info(company_name, address, admin_password, admin_name):
+  L2451:         cursor.execute("INSERT INTO setup_info (company_name, address, admin_password, admin_name) VALUES (?, ?, ?, ?)",
+  L2452:                        (company_name, address, admin_password, admin_name))
+  L2457:     def get_admin_password():
+  L2463:             cursor.execute("SELECT admin_password FROM setup_info LIMIT 1")
+  L3728:             stored_pass = SetupDatabase.get_admin_password()
+
+=== signup (5 hits) ===
+  L725:             logo_path = resource_path("settings/cherry_signup_logo.png")
+  L909:             logo_path = resource_path("settings/cherry_signup_logo.png")
+  L1265:             logo_path = resource_path("settings/cherry_signup_logo.png")
+  L2606:             logo_path = resource_path("settings/cherry_signup_logo.png")
+  L2765:             logo_path = resource_path("settings/cherry_signup_logo.png")
+
+=== register (5 hits) ===
+  L513:         """Register a page (like LiveDataPage or RunChatPage) for live updates."""
+  L1349:         pass_vcmd = (self.register(self._validate_pass_input), '%d', '%i', '%P', '%s', '%S')
+  L1749:         pw_vcmd = (self.register(self._validate_forgot_pw_input), '%d', '%i', '%P', '%s', '%S')
+  L3138:         # Registers a global ttk style so every ttk.Scrollbar in the app
+  L11833:         latest_container_ref[0] = latest_container  # register for toggle_expand to use
+
+=== InstallerLogin (4 hits) ===
+  L681: class InstallerLoginPage(ctk.CTkFrame):
+  L864:     Redesigned to match the same single-card centered style as InstallerLoginPage.
+  L873:         # ΓöÇΓöÇ Shadow canvas (same technique as InstallerLoginPage) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+  L3250:         self.installer_login = InstallerLoginPage(self, self)
+
+=== navigate (4 hits) ===
+  L3454:         # 1. Focus check: don't navigate if typing in any entry/text widget
+  L16149:         def navigate_fields(direction):
+  L16167:                 root.bind("<Left>", lambda ev: navigate_fields(-1))
+  L16168:                 root.bind("<Right>", lambda ev: navigate_fields(1))

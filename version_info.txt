@@ -1,0 +1,37 @@
+# UTF-8
+#
+# Windows Version Resource for Cherry SPC
+# This file is referenced in CHERRY_SPC.spec → version='version_info.txt'
+#
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(1, 0, 0, 0),
+    prodvers=(1, 0, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo(
+      [
+        StringTable(
+          u'040904B0',
+          [
+            StringStruct(u'CompanyName',      u'Cherry Precisions'),
+            StringStruct(u'FileDescription',  u'Cherry SPC — Statistical Process Control'),
+            StringStruct(u'FileVersion',      u'1.0.0.0'),
+            StringStruct(u'InternalName',     u'CHERRY_SPC'),
+            StringStruct(u'LegalCopyright',   u'© 2025 Cherry Precisions. All rights reserved.'),
+            StringStruct(u'OriginalFilename', u'CHERRY_SPC.exe'),
+            StringStruct(u'ProductName',      u'Cherry SPC'),
+            StringStruct(u'ProductVersion',   u'1.0.0'),
+          ]
+        )
+      ]
+    ),
+    VarFileInfo([VarStruct(u'Translation', [1033, 1200])])
+  ]
+)

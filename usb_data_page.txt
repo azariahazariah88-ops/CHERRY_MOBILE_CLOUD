@@ -1,0 +1,300 @@
+12640: class UsbDataPage(ctk.CTkFrame):
+12641:     def __init__(self, parent, app):
+12642:         super().__init__(parent)
+12643:         self.app = app
+12644:         
+12645:         self.comp_json = getattr(self.app, 'comp_json', {})
+12646: 
+12647:         # Load ID Maps
+12648:         self.employee_map = self._load_json_map("operators.json", "id", "name")
+12649:         self.machine_map = self._load_json_map("machines.json", "code", "name")
+12650:         self.customers_list = self._load_json_list("customers.json")
+12651:         self.items_list = self._load_json_list("items.json")
+12652:         
+12653:         # Track rows to prevent duplicate saves
+12654:         self.loaded_usb_rows = []
+12655:         self.saved_usb_indices = set()
+12656: 
+12657:         self.build_ui()
+12658: 
+12659:     def _load_json_map(self, filename, key_field, val_field):
+12660:         table = None
+12661:         if "operators" in filename: table = "employee_master"
+12662:         elif "machines" in filename: table = "machine_master"
+12663:         if table:
+12664:             try:
+12665:                 conn = sqlite3.connect(resource_path("employee_master.db"))
+12666:                 cursor = conn.cursor()
+12667:                 k = "id" if table == "employee_master" else "code"
+12668:                 cursor.execute(f"SELECT {k}, name FROM {table}")
+12669:                 rows = cursor.fetchall()
+12670:                 conn.close()
+12671:                 return {str(r[0]): str(r[1]) for r in rows}
+12672:             except Exception: pass
+12673:         return {}
+12674: 
+12675:     def _load_json_list(self, filename):
+12676:         table = None
+12677:         if "customers" in filename: table = "customers"
+12678:         elif "items" in filename: table = "items"
+12679:         if table:
+12680:             try:
+12681:                 conn = sqlite3.connect(f"{table}.db")
+12682:                 conn.row_factory = sqlite3.Row
+12683:                 cursor = conn.cursor()
+12684:                 cursor.execute(f"SELECT * FROM {table}")
+12685:                 rows = cursor.fetchall()
+12686:                 conn.close()
+12687:                 return [dict(r) for r in rows]
+12688:             except Exception: pass
+12689:         return []
+12690: 
+12691:     def build_ui(self):
+12692:         # Configure self background to white
+12693:         self.configure(fg_color="#ffffff")
+12694: 
+12695:         # === Modern Header Strip (Full-width) ===
+12696:         header_strip = ctk.CTkFrame(
+12697:             self,
+12698:             fg_color="#ffffff",
+12699:             corner_radius=0,
+12700:             border_width=0
+12701:         )
+12702:         header_strip.pack(fill="x")
+12703: 
+12704:         inner_header = ctk.CTkFrame(header_strip, fg_color="transparent")
+12705:         inner_header.pack(fill="x", padx=24, pady=(18, 16))
+12706: 
+12707:         # Left: Title container
+12708:         title_container = ctk.CTkFrame(inner_header, fg_color="transparent")
+12709:         title_container.pack(side="left", fill="y", anchor="center")
+12710: 
+12711:         ctk.CTkLabel(
+12712:             title_container,
+12713:             text="USB Data Upload",
+12714:             font=("Segoe UI", 24, "bold"),
+12715:             text_color="#0f172a",
+12716:             anchor="w"
+12717:         ).pack(anchor="w", expand=True)
+12718: 
+12719:         # Right: Buttons container
+12720:         btn_frame = ctk.CTkFrame(inner_header, fg_color="transparent")
+12721:         btn_frame.pack(side="right", fill="y", anchor="center")
+12722: 
+12723:         # Upload USB Files - primary green
+12724:         upload_btn = ctk.CTkButton(
+12725:             btn_frame,
+12726:             text="📤 Upload USB Files",
+12727:             text_color="#059669",
+12728:             fg_color="#ffffff",
+12729:             hover_color="#d1fae5",
+12730:             border_width=1,
+12731:             border_color="#34d399",
+12732:             height=38,
+12733:             corner_radius=12,
+12734:             font=("Segoe UI", 13, "bold"),
+12735:             command=self.upload_usb_file
+12736:         )
+12737:         upload_btn.pack(side="left", padx=4)
+12738: 
+12739:         # Edit Assignments - secondary violet
+12740:         edit_btn = ctk.CTkButton(
+12741:             btn_frame,
+12742:             text="✏️ Edit Assignments",
+12743:             text_color="#4f46e5",
+12744:             fg_color="#ffffff",
+12745:             hover_color="#ede9fe",
+12746:             border_width=1,
+12747:             border_color="#a78bfa",
+12748:             height=38,
+12749:             corner_radius=12,
+12750:             font=("Segoe UI", 13, "bold"),
+12751:             command=self.edit_usb_assignments
+12752:         )
+12753:         edit_btn.pack(side="left", padx=4)
+12754: 
+12755:         # Save to DB - primary violet
+12756:         self.save_btn = ctk.CTkButton(
+12757:             btn_frame,
+12758:             text="💾 Save to DB",
+12759:             text_color="#7c3aed",
+12760:             fg_color="#ffffff",
+12761:             hover_color="#f3f0ff",
+12762:             border_width=1,
+12763:             border_color="#a78bfa",
+12764:             height=38,
+12765:             corner_radius=12,
+12766:             font=("Segoe UI", 13, "bold"),
+12767:             command=self.save_usb_data_to_db,
+12768:             state="disabled"
+12769:         )
+12770:         self.save_btn.pack(side="left", padx=4)
+12771: 
+12772:         # Refresh - orange
+12773:         refresh_btn = ctk.CTkButton(
+12774:             btn_frame,
+12775:             text="🔄 Refresh",
+12776:             text_color="#d97706",
+12777:             fg_color="#ffffff",
+12778:             hover_color="#fef3c7",
+12779:             border_width=1,
+12780:             border_color="#fbbf24",
+12781:             height=38,
+12782:             corner_radius=12,
+12783:             font=("Segoe UI", 13, "bold"),
+12784:             command=self.refresh_usb_data
+12785:         )
+12786:         refresh_btn.pack(side="left", padx=4)
+12787: 
+12788:         # Clear Data - secondary red
+12789:         clear_btn = ctk.CTkButton(
+12790:             btn_frame,
+12791:             text="🗑️ Clear Data",
+12792:             text_color="#dc2626",
+12793:             fg_color="#ffffff",
+12794:             hover_color="#fef2f2",
+12795:             border_width=1,
+12796:             border_color="#f87171",
+12797:             height=38,
+12798:             corner_radius=12,
+12799:             font=("Segoe UI", 13, "bold"),
+12800:             command=self.clear_usb_data
+12801:         )
+12802:         clear_btn.pack(side="left", padx=4)
+12803: 
+12804:         # === Modern Table Shadow Frame ===
+12805:         self.table_shadow = ctk.CTkFrame(
+12806:             self,
+12807:             fg_color="transparent",
+12808:             corner_radius=0
+12809:         )
+12810:         self.table_shadow.pack(fill="both", expand=True, padx=0, pady=0)
+12811: 
+12812:         # Inner table container (flat panel)
+12813:         self.table_frame = ctk.CTkFrame(
+12814:             self.table_shadow,
+12815:             fg_color="#f8fafc",
+12816:             corner_radius=0,
+12817:             border_width=0
+12818:         )
+12819:         self.table_frame.pack(fill="both", expand=True, padx=0, pady=0)
+12820: 
+12821:         # Custom header frame
+12822:         self.header_row_frame = ctk.CTkFrame(self.table_frame, fg_color="#f1f5f9", height=42, corner_radius=0)
+12823:         self.header_row_frame.grid(row=0, column=0, sticky="ew", padx=0, pady=0)
+12824:         self.header_row_frame.pack_propagate(False)
+12825:         
+12826:         # Canvas inside the frame for horizontal scrolling
+12827:         self.header_canvas = tk.Canvas(self.header_row_frame, bg="#f1f5f9", highlightthickness=0, height=42)
+12828:         self.header_canvas.pack(side="left", fill="both", expand=True)
+12829:         
+12830:         # Frame inside the canvas to hold header cells
+12831:         self.header_inner_frame = tk.Frame(self.header_canvas, bg="#f1f5f9")
+12832:         self.header_canvas.create_window(0, 0, window=self.header_inner_frame, anchor="nw")
+12833:         
+12834:         # (Spacer for vertical scrollbar removed — CTkScrollbar is now external)
+12835:         
+12836:         # Border line under headers
+12837:         self.border_line = ctk.CTkFrame(self.table_frame, fg_color="#cbd5e1", height=1, corner_radius=0)
+12838:         self.border_line.grid(row=1, column=0, sticky="ew", padx=0, pady=0)
+12839: 
+12840:         # === Column Configuration (Identical to LiveDataPage) ===
+12841:         cols = [
+12842:             "Date",
+12843:             "Time",
+12844:             "Reading",
+12845:             "Offset",
+12846:             "Status",
+12847:             "AG ID",
+12848:             "Channel",
+12849:             "Drawing",
+12850:             "User ID",
+12851:             "Comp ID",  
+12852:             "Item",
+12853:             "Machine ID",
+12854:             "Customer",
+12855:             "UTL",
+12856:             "LTL"
+12857:         ]
+12858: 
+12859:         self.create_table(cols)
+12860: 
+12861:     def create_table(self, cols):
+12862:         """Create empty table identical to Live Data."""
+12863:         # Holder grid
+12864:         for w in self.table_frame.winfo_children():
+12865:             try:
+12866:                 if w not in (self.header_row_frame, self.border_line):
+12867:                     w.destroy()
+12868:             except:
+12869:                 pass
+12870: 
+12871:         # Emojis and column display names
+12872:         header_info = [
+12873:             ("Date", "📅"),
+12874:             ("Time", "🕐"),
+12875:             ("Reading", "~"),
+12876:             ("Offset", "◎"),
+12877:             ("Status", "i"),
+12878:             ("AG ID", "◇"),
+12879:             ("Channel", "≡"),
+12880:             ("Drawing", "📄"),
+12881:             ("User ID", "👤"),
+12882:             ("Comp ID", "📦"),
+12883:             ("Item", "▤"),
+12884:             ("Machine ID", "⚙"),
+12885:             ("Customer", "👥"),
+12886:             ("UTL", "▲"),
+12887:             ("LTL", "▼")
+12888:         ]
+12889: 
+12890:         # Clear custom header inner frame children
+12891:         for child in self.header_inner_frame.winfo_children():
+12892:             try: child.destroy()
+12893:             except: pass
+12894: 
+12895:         self.header_widgets = []
+12896:         
+12897:         # Create custom header cells — centered text only, no icon, normal weight font
+12898:         for i, (name, _) in enumerate(header_info):
+12899:             cell = tk.Frame(
+12900:                 self.header_inner_frame,
+12901:                 bg="#f1f5f9",
+12902:                 height=42
+12903:             )
+12904:             cell.pack(side="left", fill="y")
+12905:             cell.pack_propagate(False)
+12906: 
+12907:             # Single centered label fills the cell
+12908:             tk.Label(
+12909:                 cell,
+12910:                 text=name,
+12911:                 font=("Segoe UI", 11, "bold"),
+12912:                 fg="#0f172a",
+12913:                 bg="#f1f5f9",
+12914:                 anchor="center",
+12915:                 justify="center",
+12916:                 wraplength=1          # will be set dynamically after width is known
+12917:             ).place(relx=0.5, rely=0.5, anchor="center")
+12918: 
+12919:             # Right-side 1px separator (skip for last column)
+12920:             if i < len(header_info) - 1:
+12921:                 sep = tk.Frame(cell, bg="#cbd5e1", width=1)
+12922:                 sep.pack(side="right", fill="y")
+12923: 
+12924:             self.header_widgets.append(cell)
+12925: 
+12926:         try:
+12927:             self.sheet = tksheet.Sheet(
+12928:                 self.table_frame,
+12929:                 headers=cols,
+12930:                 data=[],
+12931:                 show_header=False, # HIDE DEFAULT HEADERS
+12932:                 show_x_scrollbar=False,
+12933:                 show_y_scrollbar=False,   # Custom CTkScrollbar used instead
+12934:                 show_row_index=False,
+12935:                 show_top_left=False
+12936:             )
+12937:             self.sheet.grid(row=2, column=0, sticky="nsew", padx=0, pady=(0, 10))
+12938:             self.table_frame.grid_rowconfigure(0, weight=0)
+12939:             self.table_frame.grid_rowconfigure(1, weight=0)

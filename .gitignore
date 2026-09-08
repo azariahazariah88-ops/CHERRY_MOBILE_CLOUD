@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+build/
+dist/
+Output/
+Reports/
+*.spec
+.env

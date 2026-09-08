@@ -1,0 +1,865 @@
+<USER_REQUEST>
+ i have a data loss n 444 component only one channel value is updated 2 nd channel data is missing
+
+i have a air gauge machine and that is powerd by arduino mega 
+from that the string is passed  to esp 32 slave by uart 
+
+the below i slave code 
+/*
+    ESP32 TCP SLAVE PURE LittleFS PERSISTENT QUEUE (Fully Fixed)
+    - ADDED: Strict Structural Validation to defeat UART noise padding & left-shifts.
+*/
+
+#include <LittleFS.h>
+#include <WiFi.h>
+#include <HardwareSerial.h>
+#include <vector>
+#include <algorithm>
+
+#define SERVER_PORT 6000
+#define MSG_LEN 150         
+#define MAX_BATCH 1         
+#define ACK_TIMEOUT 5000    
+#define COMPACT_EVERY 100   
+#define MAX_QUEUE_RECORDS 10000
+
+#define QUEUE_FILE "/queue.dat"
+#define TEMP_FILE "/qtmp.dat"
+#define NEXTID_FILE "/nextid.txt"
+#define HEAD_FILE "/head.txt"
+
+IPAddress local_IP(192, 168, 0, 11); 
+IPAddress gateway(192, 168, 0, 1);
+IPAddress subnet(255, 255, 255, 0);
+const char *ssid = "R&D";
+const char *password = "Cherryr&d";
+
+WiFiServer server(SERVER_PORT);
+HardwareSerial machineSerial(2);
+
+uint32_t next_id = 1;     
+uint32_t head_id = 1;     
+std::vector<uint32_t> last_sent_ids;
+static uint32_t acks_since_compact = 0;
+uint32_t pending_count = 0;
+
+// ==========================================================
+// HELPER FUNCTIONS
+// ==========================================================
+
+uint8_t checksum8(const char* data) {
+  uint8_t chk = 0;
+  while (*data) {
+    chk ^= *data++;
+  }
+  return chk;
+}
+
+uint32_t loadU32(const char* path, uint32_t default_val) {
+  File f = LittleFS.open(path, "r");
+  if (!f) return default_val;
+  String s = f.readStringUntil('\n');
+  f.close();
+  s.trim();
+  return s.length() > 0 ? s.toInt() : default_val;
+}
+
+void saveU32(const char* path, uint32_t val) {
+  File f = LittleFS.open(path, "w");
+  if (f) {
+    f.println(val);
+    f.close();
+  }
+}
+
+bool appendRecord(uint32_t id, const char* data) {
+  File f = LittleFS.open(QUEUE_FILE, "a");
+  if (!f) return false;
+  uint8_t chk = checksum8(data);
+  f.printf("%u,%s,%02X\n", id, data, chk);
+  f.close();
+  return true;
+}
+
+void compactFlash() {
+  Serial.println("[LittleFS] Compacting flash memory...");
+  File fIn = LittleFS.open(QUEUE_FILE, "r");
+  if (!fIn) return;
+  
+  File fOut = LittleFS.open(TEMP_FILE, "w");
+  if (!fOut) {
+    fIn.close();
+    return;
+  }
+
+  uint32_t kept = 0;
+  while (fIn.available()) {
+    String line = fIn.readStringUntil('\n');
+    line.trim();
+    if (line.length() == 0) continue;
+    
+    int commaIdx = line.indexOf(',');
+    if (commaIdx > 0) {
+      uint32_t rec_id = line.substring(0, commaIdx).toInt();
+      if (rec_id >= head_id) {
+        fOut.println(line);
+        kept++;
+      }
+    }
+  }
+  
+  fIn.close();
+  fOut.close();
+  LittleFS.remove(QUEUE_FILE);
+  LittleFS.rename(TEMP_FILE, QUEUE_FILE);
+  pending_count = kept;
+  Serial.printf("[LittleFS] Compaction done. Kept %u records.\n", kept);
+}
+
+std::vector<String> getBatchFromFile() {
+  std::vector<String> batch;
+  last_sent_ids.clear();
+  
+  File f = LittleFS.open(QUEUE_FILE, "r");
+  if (!f) return batch;
+
+  while (f.available() && batch.size() < MAX_BATCH) {
+    String line = f.readStringUntil('\n');
+    line.trim();
+    if (line.length() == 0) continue;
+    
+    int commaIdx = line.indexOf(',');
+    if (commaIdx > 0) {
+      uint32_t rec_id = line.substring(0, commaIdx).toInt();
+      if (rec_id >= head_id) {
+        batch.push_back(line);
+        last_sent_ids.push_back(rec_id);
+      }
+    }
+  }
+  f.close();
+  return batch;
+}
+
+void sendBatch(WiFiClient& client) {
+  std::vector<String> batch = getBatchFromFile();
+  if (batch.empty()) {
+    client.print("NONE\n");
+    client.flush();
+    return;
+  }
+  
+  String payload = "DATA:";
+  for (size_t i = 0; i < batch.size(); i++) {
+    payload += batch[i];
+    if (i < batch.size() - 1) payload += ";";
+  }
+  payload += "\n";
+  client.print(payload);
+  client.flush();
+  Serial.printf("[TCP] Sent batch of %u records\n", batch.size());
+}
+
+std::vector<uint32_t> parseAckRanges(String res) {
+  std::vector<uint32_t> acked;
+  res.replace("ACK:", "");
+  
+  char* str = strdup(res.c_str());
+  char* token = strtok(str, ",");
+  
+  while (token != NULL) {
+    String t = String(token);
+    int dash = t.indexOf('-');
+    if (dash > 0) {
+      uint32_t start = t.substring(0, dash).toInt();
+      uint32_t end = t.substring(dash + 1).toInt();
+      for (uint32_t i = start; i <= end; i++) acked.push_back(i);
+    } else {
+      acked.push_back(t.toInt());
+    }
+    token = strtok(NULL, ",");
+  }
+  free(str);
+  return acked;
+}
+
+bool ackIsSubsetOfLastSent(const std::vector<uint32_t>& acked) {
+  for (uint32_t id : acked) {
+    if (std::find(last_sent_ids.begin(), last_sent_ids.end(), id) == last_sent_ids.end()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void processAck(std::vector<uint32_t>& acked) {
+  if (acked.empty()) return;
+
+  std::sort(acked.begin(), acked.end());
+  uint32_t max_ack = acked.back();
+
+  if (max_ack >= head_id) {
+    head_id = max_ack + 1;
+    saveU32(HEAD_FILE, head_id);
+    
+    if (pending_count >= acked.size()) {
+      pending_count -= acked.size();
+    } else {
+      pending_count = 0;
+    }
+    
+    Serial.printf("[ACK] Processed. New head_id: %u, Pending: %u\n", head_id, pending_count);
+    
+    acks_since_compact++;
+    if (acks_since_compact >= COMPACT_EVERY) {
+      compactFlash();
+      acks_since_compact = 0;
+    }
+  }
+}
+
+void handleSerialCommand(String cmd) {
+  if (cmd == "STATUS") {
+    Serial.printf("Status -> next_id: %u, head_id: %u, pending: %u\n", next_id, head_id, pending_count);
+  } 
+  else if (cmd == "CLEAR") {
+    LittleFS.remove(QUEUE_FILE);
+    next_id = 1;
+    head_id = 1;
+    pending_count = 0;
+    saveU32(NEXTID_FILE, next_id);
+    saveU32(HEAD_FILE, head_id);
+    Serial.println("Queue files cleared. Pointers reset.");
+  }
+}
+
+// ==========================================================
+// SETUP
+// ==========================================================
+void setup() {
+  Serial.begin(115200);
+  machineSerial.setRxBufferSize(8192); 
+  machineSerial.begin(9600, SERIAL_8N1, 16, 17);
+
+  if (!LittleFS.begin(true)) {
+    Serial.println("[LittleFS] Mount Failed");
+    return;
+  }
+  
+  next_id = loadU32(NEXTID_FILE, 1);
+  head_id = loadU32(HEAD_FILE, 1);
+  
+  pending_count = 0;
+  File f = LittleFS.open(QUEUE_FILE, "r");
+  if (f) {
+    while (f.available()) {
+      String line = f.readStringUntil('\n');
+      int commaIdx = line.indexOf(',');
+      if (commaIdx > 0) {
+        uint32_t id = line.substring(0, commaIdx).toInt();
+        if (id >= head_id) pending_count++;
+      }
+    }
+    f.close();
+  }
+  
+  Serial.println("[SYS] ESP32 TCP Slave Booted.");
+  Serial.printf("[SYS] next_id: %u, head_id: %u, pending: %u\n", next_id, head_id, pending_count);
+  
+  WiFi.config(local_IP, gateway, subnet);
+  WiFi.begin(ssid, password);
+}
+
+// ==========================================================
+// NEW: Strict Structural Validation
+// Prevents shifted frames padded by UART noise from passing
+// ==========================================================
+bool isValidFrame(const char* buf, int len) {
+  // 1. Must be the exact expected length
+  if (len != 58) return false;
+  
+  // 2. Verify fixed structural markers to catch shifted strings.
+  // Index 19 MUST be the offset sign (+ or - or space)
+  if (buf[19] != '+' && buf[19] != '-' && buf[19] != ' ') return false;
+  
+  // 3. Index 38 MUST be the Status Flag (A, R, U). 
+  // If the string shifted, a number will land here. We strictly enforce a letter.
+  if (buf[38] < 'A' || buf[38] > 'Z') return false;
+  
+  return true;
+}
+
+void serviceUART() {
+  static char rxBuf[MSG_LEN];
+  static int rxIdx = 0;
+
+  while (machineSerial.available()) {
+    char c = machineSerial.read();
+    
+    if (c == '*') {
+      rxIdx = 0;          
+      rxBuf[rxIdx++] = c; 
+    }
+    else if (c == '#') {
+      rxBuf[rxIdx] = '\0';
+      
+      // CRITICAL FIX: Structurally validate the frame before saving it
+      if (isValidFrame(rxBuf, rxIdx)) {
+#if MAX_QUEUE_RECORDS > 0
+        if (pending_count >= MAX_QUEUE_RECORDS) {
+          Serial.println("[UART] QUEUE FULL -> record DROPPED");
+        } else {
+#endif
+          if (appendRecord(next_id, rxBuf)) {
+            pending_count++;
+            Serial.print(rxBuf);
+            Serial.println("#"); 
+            next_id++;
+            saveU32(NEXTID_FILE, next_id);
+          }
+#if MAX_QUEUE_RECORDS > 0
+        }
+#endif
+      } else {
+        Serial.printf("[UART ERROR] Structural Shift Detected! DROPPING: %s\n", rxBuf);
+      }
+      rxIdx = 0; 
+      
+    } else if (c == '\r' || c == '\n') {
+      // skip CR/LF
+    } else if (rxIdx < MSG_LEN - 1) {
+      rxBuf[rxIdx++] = c;
+    } else {
+      rxIdx = 0;
+      Serial.println("[UART] WARNING: record too long, discarded");
+    }
+  }
+}
+
+// ==========================================================
+// LOOP
+// ==========================================================
+static bool serverStarted = false;
+static unsigned long lastWifiAttempt = 0;
+
+void loop() {
+  serviceUART();
+
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\n');
+    cmd.trim();
+    handleSerialCommand(cmd);
+  }
+
+  if (WiFi.status() != WL_CONNECTED) {
+    if (serverStarted) {
+      Serial.println("[WiFi] Lost connection, server stopped.");
+      serverStarted = false;
+    }
+    if (millis() - lastWifiAttempt > 5000) {
+      Serial.println("[WiFi] Attempting to reconnect...");
+      WiFi.disconnect();
+      WiFi.setSleep(false);
+      WiFi.config(local_IP, gateway, subnet);
+      WiFi.begin(ssid, password);
+      lastWifiAttempt = millis();
+    }
+    return; 
+  }
+
+  if (!serverStarted) {
+    Serial.print("[WiFi] Connected IP=");
+    Serial.println(WiFi.localIP());
+    server.begin();
+    Serial.println("[TCP] Server listening on port " + String(SERVER_PORT));
+    serverStarted = true;
+  }
+
+  WiFiClient client = server.available();
+  if (!client) return;
+  
+  Serial.println("[TCP] Master connected");
+  
+  unsigned long t0 = millis();
+  while (!client.available() && millis() - t0 < ACK_TIMEOUT && client.connected()) {
+    serviceUART(); 
+    delay(2); 
+  }
+  
+  if (!client.available()) {
+    Serial.println("[TCP] No command received -> closing");
+    client.stop();
+    return;
+  }
+
+  while (client.connected()) {
+    serviceUART(); 
+
+    t0 = millis();
+    while (!client.available() && millis() - t0 < ACK_TIMEOUT && client.connected()) {
+      serviceUART(); 
+      delay(2); 
+    }
+    
+    if (!client.connected()) break;
+    if (!client.available()) break;
+    
+    String cmd = client.readStringUntil('\n');
+    cmd.trim();
+    
+    if (cmd == "REQ") {
+      sendBatch(client);
+      
+      t0 = millis();
+      while (!client.available() && millis() - t0 < ACK_TIMEOUT && client.connected()) {
+        serviceUART(); 
+        delay(2); 
+      }
+      
+      if (!client.available()) break;
+      
+      String res = client.readStringUntil('\n');
+      res.trim();
+      if (res.startsWith("ACK:")) {
+        std::vector<uint32_t> acked = parseAckRanges(res);
+        if (ackIsSubsetOfLastSent(acked)) {
+          processAck(acked);
+        }
+      } 
+      else if (res == "DONE") break;
+      
+    } else if (cmd == "DONE") {
+      break;
+    } else if (cmd.length() > 0) {
+      client.print("ERR\n");
+      client.flush();
+      break;
+    }
+  }
+  
+  client.flush();
+  delay(10);
+  client.stop();
+  Serial.println("[TCP] Session closed");
+}
+in slave esp32 side i have moniter the data with a one more laptop and with a same python dashboard 
+where i can see all datas without a data loss 
+
+but simultatinuously i have also moitered in master but in master side  have a data loss 
+is there issue is on master or software or slave
+the below is master code 
+/*
+  ESP32 TCP Master (Fully Fixed & Bulletproof + Safe RSSI)
+  - FIXED: Increased BUF_SIZE to 8192 to prevent discarding large offline batches.
+  - FIXED: Removed aggressive 'last_processed_id' drop in seenBefore to prevent Head-Of-Line blocking.
+  - FIXED: Increased RECENT_ID_CACHE to 256 to remember more history and prevent duplicates safely.
+  - MODIFIED: RSSI printing uses the Safe Frame (*RSSI:-65#) to avoid crashing Python.
+  - ADDED: Payload trimming to prevent hidden whitespace from failing the isPristine check.
+  - ADDED: Stream desync prevention on read timeouts.
+  - ADDED: Slave Reset detection in seenBefore to prevent dropping data after Slave restarts.
+*/
+
+#include <WiFi.h>
+#include <vector>
+#include <algorithm>
+#include <map>
+#include <Preferences.h>
+
+#define SERVER_PORT 6000
+#define BUF_SIZE 8192    // INCREASED: Prevents truncation and deletion of large offline batches
+#define TIMEOUT_MS 5000  
+#define RECORD_MAX_LEN 256
+#define MAX_SLAVES 10
+
+// Wi-Fi (STATIC IP)
+IPAddress local_IP(192, 168, 0, 10);
+IPAddress gateway(192, 168, 0, 1);
+IPAddress subnet(255, 255, 255, 0);
+const char* ssid = "R&D";
+const char* password = "Cherryr&d";
+
+//---------- DYNAMIC SLAVE IP LIST
+std::vector<String> slave_ips;
+Preferences preferences;
+
+// PER-SLAVE ID DE-DUPLICATION & TRACKING
+const int RECENT_ID_CACHE = 256; // INCREASED: Remembers 256 previous records instead of 64
+
+struct SlaveTracker {
+  uint32_t last_processed_id = 0;
+  uint32_t recent_ids[RECENT_ID_CACHE] = {0};
+  int recent_put = 0;
+  int recent_count = 0;
+  uint32_t valid_record_count = 0; 
+};
+
+std::map<String, SlaveTracker> slave_trackers;
+
+enum MasterState { IDLE, RUNNING };
+MasterState masterState = IDLE;
+String cmdBuffer = "";
+
+// Helpers
+bool seenBefore(String ip, uint32_t id) {
+  SlaveTracker &tracker = slave_trackers[ip];
+  
+  // Check recent cache for retries
+  for (int i = 0; i < tracker.recent_count; ++i) {
+    int idx = (tracker.recent_put - 1 - i + RECENT_ID_CACHE) % RECENT_ID_CACHE;
+    if (tracker.recent_ids[idx] == id) return true;
+  }
+
+  // Detect Slave Reset: if ID is much lower than last_processed, Slave queue was cleared
+  // Reset our tracker so we don't accidentally drop all new data!
+  if (tracker.last_processed_id > id + 100) {
+    tracker.last_processed_id = 0;
+    tracker.recent_count = 0;
+    tracker.recent_put = 0;
+    return false; // Process it as new!
+  }
+
+  // REMOVED: if (id <= tracker.last_processed_id) return true;
+  // This was causing head-of-line blocking for out-of-order retries.
+  // We now rely purely on the 256-record cache which is significantly safer.
+  
+  return false;
+}
+
+void markSeen(String ip, uint32_t id) {
+  SlaveTracker &tracker = slave_trackers[ip];
+  if (id > tracker.last_processed_id) tracker.last_processed_id = id;
+  tracker.recent_ids[tracker.recent_put] = id;
+  tracker.recent_put = (tracker.recent_put + 1) % RECENT_ID_CACHE;
+  if (tracker.recent_count < RECENT_ID_CACHE) ++tracker.recent_count;
+}
+
+// Uses XOR (^=) to match the Slave's calculation
+uint8_t checksum8(const char* s) {
+  uint8_t c = 0;
+  while (*s) c ^= (uint8_t)*s++;
+  return c;
+}
+
+String buildRanges(const std::vector<uint32_t> &ids) {
+  if (ids.empty()) return String();
+  String out = "";
+  uint32_t start = ids[0];
+  uint32_t prev = ids[0];
+  
+  for (size_t i = 1; i < ids.size(); ++i) {
+    uint32_t v = ids[i];
+    if (v == prev + 1) { 
+      prev = v; 
+      continue;
+    } else {
+      if (start == prev) out += String(start);
+      else out += String(start) + "-" + String(prev);
+      out += ",";
+      start = prev = v;
+    }
+  }
+  if (start == prev) out += String(start);
+  else out += String(start) + "-" + String(prev);
+  
+  return out;
+}
+
+bool parseRecord(const char* recStart, int recLen, String &payloadOut, uint32_t &idOut) {
+  if (recLen <= 0 || recLen >= RECORD_MAX_LEN) return false;
+  
+  char tmp[RECORD_MAX_LEN];
+  memcpy(tmp, recStart, recLen);
+  tmp[recLen] = '\0';
+  
+  char *sep1 = strchr(tmp, ','); 
+  if (!sep1) return false;
+  
+  char *sep2 = strrchr(tmp, ','); 
+  if (!sep2 || sep1 == sep2) return false;
+  
+  *sep1 = '\0';
+  *sep2 = '\0';
+  
+  char *idstr = tmp;
+  char *payload = sep1 + 1;
+  char *csstr = sep2 + 1;
+  
+  char *endptr = nullptr;
+  unsigned long idval = strtoul(idstr, &endptr, 10);
+  if (idval == 0 && idstr == endptr) return false;
+  
+  uint8_t rx_cs = (uint8_t)strtoul(csstr, NULL, 16);
+  
+  if (checksum8(payload) != rx_cs) return false;
+  
+  payloadOut = String(payload);
+  idOut = (uint32_t)idval;
+  return true;
+}
+
+void saveIPs() {
+  String out = "";
+  for (size_t i = 0; i < slave_ips.size(); i++) {
+    out += slave_ips[i];
+    if (i < slave_ips.size() - 1) out += ",";
+  }
+  preferences.putString("ips", out);
+}
+
+void loadIPs() {
+  slave_ips.clear();
+  String saved = preferences.getString("ips", "");
+  if (saved.length() == 0) return;
+  
+  int start = 0;
+  bool needsSave = false;
+  
+  while (true) {
+    int comma = saved.indexOf(',', start);
+    String ip = (comma == -1) ?
+      saved.substring(start) : saved.substring(start, comma);
+    ip.trim();
+    if (ip.length() > 0) {
+      IPAddress tempIP;
+      if (tempIP.fromString(ip)) slave_ips.push_back(ip);
+      else needsSave = true;
+    }
+    if (comma == -1) break;
+    start = comma + 1;
+  }
+  
+  if (needsSave) saveIPs();
+}
+
+void addIP(String ip) {
+  IPAddress targetIP;
+  if (!targetIP.fromString(ip)) return;
+  for (const auto &s : slave_ips) { if (s == ip) return; }
+  if (slave_ips.size() >= MAX_SLAVES) return;
+  
+  slave_ips.push_back(ip);
+  saveIPs();
+}
+
+void deleteIP(String ip) {
+  IPAddress targetIP;
+  if (!targetIP.fromString(ip)) return;
+  
+  auto it = std::find(slave_ips.begin(), slave_ips.end(), ip);
+  if (it != slave_ips.end()) {
+    slave_ips.erase(it);
+    slave_trackers.erase(ip);
+    saveIPs();
+  }
+}
+
+void handleSerialInput() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      String cmdLine = cmdBuffer;
+      cmdLine.trim();
+      String cmd = cmdLine;
+      String arg = "";
+      int space = cmdLine.indexOf(' ');
+      
+      if (space != -1) { 
+        cmd = cmdLine.substring(0, space);
+        arg = cmdLine.substring(space + 1); 
+        arg.trim();
+      }
+      
+      cmd.toUpperCase();
+      if (cmd == "START") masterState = RUNNING; 
+      else if (cmd == "STOP") masterState = IDLE; 
+      else if (cmd == "ADD_IP" && arg.length() > 0) addIP(arg); 
+      else if (cmd == "DELETE_IP" && arg.length() > 0) deleteIP(arg); 
+      else if (cmd == "CLEAR_IP") { slave_ips.clear(); slave_trackers.clear(); saveIPs(); }
+      cmdBuffer = "";
+    } else {
+      cmdBuffer += c;
+      if (cmdBuffer.length() > 128) cmdBuffer = cmdBuffer.substring(cmdBuffer.length() - 128);
+    }
+  }
+}
+
+void closeClientGracefully(WiFiClient &client) {
+  if (client) { 
+    client.flush(); 
+    delay(10); 
+    client.stop();
+  }
+}
+
+void setup() {
+  Serial.setTxBufferSize(8192); 
+  Serial.begin(115200);
+  preferences.begin("master_config", false);
+  loadIPs();
+  masterState = IDLE;
+  
+  WiFi.setSleep(false);
+  WiFi.config(local_IP, gateway, subnet);
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) delay(100);
+}
+
+void loop() {
+  if (WiFi.status() != WL_CONNECTED) {
+    WiFi.disconnect();
+    WiFi.begin(ssid, password);
+    unsigned long tw = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - tw < 5000) delay(200);
+    return;
+  }
+  
+  // Safe Frame RSSI Print
+  static unsigned long last_rssi_time = 0;
+  if (millis() - last_rssi_time >= 2000) {
+    last_rssi_time = millis();
+    Serial.printf("*RSSI:%d#\n", WiFi.RSSI());
+  }
+  
+  handleSerialInput();
+  
+  if (masterState != RUNNING || slave_ips.empty()) {
+    delay(500);
+    return;
+  }
+
+  for (int s = 0; s < slave_ips.size(); s++) {
+    if (masterState != RUNNING) break;
+    String current_slave_ip_str = slave_ips[s];
+    IPAddress targetIP;
+    targetIP.fromString(current_slave_ip_str);
+    
+    WiFiClient client;
+    
+    if (!client.connect(targetIP, SERVER_PORT, 3000)) continue;
+
+    bool slave_drained = false;
+
+    while (!slave_drained && masterState == RUNNING && client.connected()) {
+      
+      client.write("REQ\n");
+
+      static char buf[BUF_SIZE];
+      int idx = 0;
+      unsigned long to = millis();
+      bool endOfBatch = false;
+
+      while (millis() - to < TIMEOUT_MS && idx < BUF_SIZE - 1) {
+        if (masterState != RUNNING) { 
+          slave_drained = true;
+          break; 
+        }
+        
+        while (client.available() && idx < BUF_SIZE - 1) {
+          char c = client.read();
+          buf[idx++] = c;
+          to = millis();  
+          
+          if (c == '\n') { 
+            endOfBatch = true;
+            break;
+          }
+        }
+        if (endOfBatch) break; 
+        delay(2);
+      }
+
+      if (slave_drained) break;
+      
+      // If we didn't reach the end of the batch (timeout), the TCP stream is desynchronized.
+      // Break here to close the connection safely and try a fresh request later.
+      if (!endOfBatch) {
+        break;
+      }
+
+      buf[idx] = '\0';
+      
+      if (idx == 0 || strstr(buf, "NONE")) {
+        client.print("DONE\n");
+        client.flush();
+        slave_drained = true;
+        break; 
+      }
+
+      std::vector<uint32_t> processed_ids;
+      
+      char* dataStart = buf;
+      if (strncmp(buf, "DATA:", 5) == 0) dataStart += 5;
+
+      char* token = strtok(dataStart, ";\n\r");
+      while (token != NULL) {
+        String payload;
+        uint32_t id = 0;
+
+        if (parseRecord(token, strlen(token), payload, id)) {
+          
+          processed_ids.push_back(id);
+
+          if (!seenBefore(current_slave_ip_str, id)) {
+            SlaveTracker &tracker = slave_trackers[current_slave_ip_str];
+            
+            payload.trim(); 
+            
+            if (!payload.startsWith("*")) payload = "*" + payload;
+            if (!payload.endsWith("#")) payload = payload + "#";
+            
+            tracker.valid_record_count++;
+            
+            // ============================================
+            // THE FINAL GATEKEEPER
+            // Validates length and structural anchors.
+            // Completely blocks old corrupted Flash data from reaching Python.
+            // ============================================
+            bool isPristine = (payload.length() == 59) && 
+                              (payload[19] == '+' || payload[19] == '-' || payload[19] == ' ') && 
+                              (payload[38] >= 'A' && payload[38] <= 'Z');
+                              
+            if (isPristine) {
+                // Perfect data - Send to Python
+                Serial.println(payload);
+            }
+            
+            markSeen(current_slave_ip_str, id);
+          }
+        }
+        token = strtok(NULL, ";\n\r");
+      }
+
+      if (!processed_ids.empty()) {
+        std::sort(processed_ids.begin(), processed_ids.end());
+        processed_ids.erase(std::unique(processed_ids.begin(), processed_ids.end()), processed_ids.end());
+        String ack = "ACK:" + buildRanges(processed_ids) + "\n";
+        client.print(ack);
+      } else {  
+        client.print("NACK\n");
+      }
+
+      client.flush();
+      delay(100); 
+    } 
+
+    closeClientGracefully(client);
+    delay(50); 
+  }
+}
+
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-28T11:46:56+05:30.
+
+The user's current state is as follows:
+Active Document: d:\cherryiot\cherryspc_package\cherry-precisions-product\CHERRY_SPC.py (LANGUAGE_PYTHON)
+Cursor is on line: 1
+Other open documents:
+- d:\cherryiot\cherryspc_package\cherry-precisions-product\CHERRY_SPC.py (LANGUAGE_PYTHON)
+Running terminal commands:
+- & C:/Users/azari/AppData/Local/Programs/Python/Python314/python.exe d:/cherry... (in d:\cherryiot\cherryspc_package\cherry-precisions-product, running for 28m0s)
+</ADDITIONAL_METADATA>
+<USER_SETTINGS_CHANGE>
+The user changed setting `Model Selection` from None to Claude Sonnet 4.6 (Thinking). No need to comment on this change if the user doesn't ask about it. If reporting what model you are, please use a human readable name instead of the exact string.
+</USER_SETTINGS_CHANGE>

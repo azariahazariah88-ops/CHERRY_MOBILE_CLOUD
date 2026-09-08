@@ -1,0 +1,29 @@
+{
+  "chart_count": 5,
+  "saved_selections": [
+    {
+      "air_id": "",
+      "channel": "CH1"
+    },
+    {
+      "air_id": "1",
+      "channel": "CH1",
+      "drawing_value": "021.9630"
+    },
+    {
+      "air_id": "1",
+      "channel": "CH1",
+      "drawing_value": "032.0000"
+    },
+    {
+      "air_id": "AG1",
+      "channel": "CH1",
+      "drawing_value": "021.9630"
+    },
+    {
+      "air_id": "1",
+      "channel": "CH2",
+      "drawing_value": "032.0000"
+    }
+  ]
+}

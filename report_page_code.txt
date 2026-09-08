@@ -1,0 +1,305 @@
+14965:                         self.canvas.yview_moveto(max(0.0, min(1.0, scroll_to)))
+14966:                 except:
+14967:                     pass
+14968:             self.after(50, scroll_to_selected)
+14969: 
+14970: class ReportPage(ctk.CTkFrame):
+14971:     """
+14972:     Full ReportPage with:
+14973:       - background load of JSONL (non blocking)
+14974:       - filters (date/time, item, operator, machine, airgauge)
+14975:       - fast filter worker thread + debounce
+14976:       - calendar popup (tkcalendar) and inline time spinner
+14977:       - tksheet or treeview fallback
+14978:       - Refresh and Delete buttons (delete requires password every time)
+14979:       - exact-file-line deletion by stored file_index
+14980:     UI: Purple glassmorphism matching the HTML reference design exactly.
+14981:     """
+14982:     def __init__(self, parent, app):
+14983:         super().__init__(parent, fg_color="transparent")
+14984:         self.app = app
+14985: 
+14986:         # Configure ttk.Combobox drop-downs with purple accent
+14987:         style = ttk.Style()
+14988:         try:
+14989:             style.configure('TCombobox',
+14990:                             fieldbackground='white',
+14991:                             background='white',
+14992:                             foreground='#1e293b',
+14993:                             bordercolor='#a78bfa',
+14994:                             arrowcolor='#7c3aed',
+14995:                             arrowsize=12,
+14996:                             font=("Segoe UI", 11))
+14997:             style.map('TCombobox',
+14998:                       fieldbackground=[('readonly', 'white')],
+14999:                       bordercolor=[('focus', '#7c3aed'), ('hover', '#a78bfa')])
+15000:         except Exception as e:
+15001:             print("Error styling combobox:", e)
+15002: 
+15003:         # Config
+15004:         self.AIR_CONFIG_FILE = "airgauge_component_config.json"
+15005:         self.DELETE_PASSWORD = "delete@cherry"
+15006: 
+15007:         # Filter data sources
+15008:         self.items_list = []
+15009:         self.operators_list = []
+15010:         self.machines_list = []
+15011: 
+15012:         # UI vars (defaults = today's date for fresh start so dropdowns stay clean)
+15013:         today = datetime.date.today().strftime("%d/%m/%Y")
+15014:         self.from_date_var = tk.StringVar(value=today)
+15015:         self.from_time_var = tk.StringVar(value="00:00:00")
+15016:         self.to_date_var = tk.StringVar(value=today)
+15017:         self.to_time_var = tk.StringVar(value="23:59:59")
+15018: 
+15019:         self.item_var = tk.StringVar(value="All")
+15020:         self.operator_var = tk.StringVar(value="All")
+15021:         self.machine_var = tk.StringVar(value="All")
+15022:         self.airgauge_var = tk.StringVar(value="All")
+15023:         self.channel_var = tk.StringVar(value="All")
+15024:         self.drawing_var = tk.StringVar(value="All")
+15025:         self.customer_var = tk.StringVar(value="All")
+15026: 
+15027:         # Internal state
+15028:         self.all_data_rows = []
+15029:         self._current_visible = []
+15030:         self._visible_file_indices = []
+15031: 
+15032:         self._suspend_auto_filter = False
+15033:         self._load_thread = None
+15034:         self._filter_thread = None
+15035: 
+15036:         # Table/backing widgets
+15037:         self.sheet = None
+15038:         self.use_tksheet = Sheet is not None
+15039:         self.tree = None
+15040: 
+15041:         # Debounce/filter tokens
+15042:         self._filter_job = None
+15043:         self._filter_debounce_ms = 200
+15044:         self._filter_token = 0
+15045: 
+15046:         # Loading UI
+15047:         self.loading_label = None
+15048:         self.loading_overlay = None
+15049: 
+15050:         # Build UI
+15051:         self._load_filter_data_files()
+15052:         self._build_header()
+15053:         self._build_filter_grid()
+15054:         self._build_table_area()
+15055:         self._wire_traces_and_bindings()
+15056:         self._create_loading_overlay()
+15057: 
+15058:         self.data_loaded = False
+15059:         self._load_token = 0
+15060:         self._load_thread = None
+15061: 
+15062:         self._restore_filter_state()
+15063:         self.after(500, lambda: self._schedule_filter(immediate=True))
+15064: 
+15065:     def _disable_entry_selection(self, entry_widget):
+15066:         """Disables selection highlighting and keyboard/mouse selection actions for a tk.Entry or CTkEntry."""
+15067:         try:
+15068:             bg_color = entry_widget.cget("bg") if hasattr(entry_widget, "cget") else "white"
+15069:             fg_color = entry_widget.cget("fg") if hasattr(entry_widget, "cget") else "#1e293b"
+15070:             entry_widget.configure(selectbackground=bg_color, selectforeground=fg_color)
+15071:         except Exception:
+15072:             try:
+15073:                 entry_widget.configure(selectbackground="white", selectforeground="#1e293b")
+15074:             except Exception:
+15075:                 pass
+15076: 
+15077:         for event in (
+15078:             "<B1-Motion>",
+15079:             "<Double-1>",
+15080:             "<Triple-1>",
+15081:             "<Control-Key-a>",
+15082:             "<Control-Key-A>",
+15083:             "<Control-a>",
+15084:             "<Control-A>",
+15085:             "<Shift-Left>",
+15086:             "<Shift-Right>",
+15087:             "<Shift-Home>",
+15088:             "<Shift-End>"
+15089:         ):
+15090:             try:
+15091:                 entry_widget.bind(event, lambda e: "break")
+15092:             except Exception:
+15093:                 pass
+15094: 
+15095:     def on_window_resized(self):
+15096:         try:
+15097:             if self.use_tksheet and self.sheet:
+15098:                 self.sheet.refresh()
+15099:         except:
+15100:             pass
+15101: 
+15102:     # ─────────────────────────────────────────────────────────────────────────
+15103:     # Utilities to load config files
+15104:     # ─────────────────────────────────────────────────────────────────────────
+15105:     def _load_filter_data_files(self):
+15106:         try:
+15107:             conn1 = sqlite3.connect(resource_path("items.db"))
+15108:             conn1.row_factory = sqlite3.Row
+15109:             c1 = conn1.cursor()
+15110:             c1.execute("SELECT code, name FROM items")
+15111:             self.items_list = [dict(r) for r in c1.fetchall()]
+15112:             conn1.close()
+15113:         except Exception: self.items_list = []
+15114: 
+15115:         try:
+15116:             conn2 = sqlite3.connect(resource_path("employee_master.db"))
+15117:             conn2.row_factory = sqlite3.Row
+15118:             c2 = conn2.cursor()
+15119:             c2.execute("SELECT id, name, description, phone FROM employee_master")
+15120:             self.operators_list = [dict(r) for r in c2.fetchall()]
+15121:             conn2.close()
+15122:         except Exception: self.operators_list = []
+15123: 
+15124:         try:
+15125:             conn3 = sqlite3.connect(resource_path("machine_master.db"))
+15126:             conn3.row_factory = sqlite3.Row
+15127:             c3 = conn3.cursor()
+15128:             c3.execute("SELECT code, name, description FROM machine_master")
+15129:             self.machines_list = [dict(r) for r in c3.fetchall()]
+15130:             conn3.close()
+15131:         except Exception: self.machines_list = []
+15132: 
+15133:     def _load_airgauge_ids(self):
+15134:         try:
+15135:             conn = sqlite3.connect(resource_path("component_setup.db"))
+15136:             cursor = conn.cursor()
+15137:             cursor.execute("SELECT DISTINCT airgauge_id FROM component_setup")
+15138:             ids = [f"AG{r[0]}" for r in cursor.fetchall()]
+15139:             conn.close()
+15140:             return ["All"] + sorted(list(set(ids)))
+15141:         except Exception:
+15142:             return ["All"]
+15143: 
+15144:     def _load_channels_for_airgauge(self, airgauge_id):
+15145:         out = []
+15146:         if airgauge_id in ("", "All"):
+15147:             return ["CH1"]
+15148:         try:
+15149:             conn = sqlite3.connect(resource_path("component_setup.db"))
+15150:             cursor = conn.cursor()
+15151:             cursor.execute("SELECT DISTINCT channel FROM component_setup WHERE airgauge_id=?", (str(airgauge_id).strip(),))
+15152:             out = [str(r[0]).strip() for r in cursor.fetchall()]
+15153:             conn.close()
+15154:         except Exception:
+15155:             pass
+15156:         seen = set()
+15157:         final = []
+15158:         for v in out:
+15159:             if v not in seen:
+15160:                 final.append(v)
+15161:                 seen.add(v)
+15162:         def natural_keys(text):
+15163:             import re
+15164:             c = re.findall(r'\d+', text)
+15165:             return int(c[0]) if c else 0
+15166:         final.sort(key=natural_keys)
+15167:         if not final:
+15168:             final = ["CH1"]
+15169:         return final
+15170: 
+15171:     # ─────────────────────────────────────────────────────────────────────────
+15172:     # HEADER — matches HTML reference: white strip, title left, buttons right
+15173:     # ─────────────────────────────────────────────────────────────────────────
+15174:     def _build_header(self):
+15175:         # Page background: white instead of light blue/purple
+15176:         self.configure(fg_color="#ffffff")
+15177: 
+15178:         # Full-width white header bar
+15179:         header_strip = ctk.CTkFrame(
+15180:             self,
+15181:             fg_color="#ffffff",
+15182:             corner_radius=0,
+15183:             border_width=0
+15184:         )
+15185:         header_strip.pack(fill="x")
+15186: 
+15187:         inner = ctk.CTkFrame(header_strip, fg_color="transparent")
+15188:         inner.pack(fill="x", padx=24, pady=(18, 16))
+15189: 
+15190:         # ── Left: Title block ─────────────────────────────────────────────
+15191:         title_container = ctk.CTkFrame(inner, fg_color="transparent")
+15192:         title_container.pack(side="left", fill="y", anchor="center")
+15193: 
+15194:         ctk.CTkLabel(
+15195:             title_container,
+15196:             text="Analytics & Inspection Report",
+15197:             font=("Segoe UI", 24, "bold"),
+15198:             text_color="#0f172a",      # --text-primary from design tokens
+15199:             anchor="w"
+15200:         ).pack(anchor="w", expand=True)
+15201: 
+15202:         # ── Right: Action buttons (Excel / PDF / Delete) ──────────────────
+15203:         btn_container = ctk.CTkFrame(inner, fg_color="transparent")
+15204:         btn_container.pack(side="right", fill="y", anchor="center")
+15205: 
+15206:         # Export Excel — green accent
+15207:         self.excel_btn = ctk.CTkButton(
+15208:             btn_container,
+15209:             text="📊 Export Excel",
+15210:             text_color="#047857",
+15211:             fg_color="#ffffff",
+15212:             hover_color="#f0fdf4",
+15213:             border_width=1,
+15214:             border_color="#10b981",
+15215:             height=38,
+15216:             corner_radius=12,
+15217:             font=("Segoe UI", 13, "bold"),
+15218:             command=lambda: self.export_data("excel")
+15219:         )
+15220:         self.excel_btn.pack(side="left", padx=4)
+15221: 
+15222:         # Export PDF — red accent
+15223:         self.pdf_btn = ctk.CTkButton(
+15224:             btn_container,
+15225:             text="📄 Export PDF",
+15226:             text_color="#dc2626",
+15227:             fg_color="#ffffff",
+15228:             hover_color="#fef2f2",
+15229:             border_width=1,
+15230:             border_color="#f87171",
+15231:             height=38,
+15232:             corner_radius=12,
+15233:             font=("Segoe UI", 13, "bold"),
+15234:             command=lambda: self.export_data("pdf")
+15235:         )
+15236:         self.pdf_btn.pack(side="left", padx=4)
+15237: 
+15238:         # Delete — red accent
+15239:         del_btn = ctk.CTkButton(
+15240:             btn_container,
+15241:             text="🗑️ Delete Selected",
+15242:             text_color="#dc2626",
+15243:             fg_color="#ffffff",
+15244:             hover_color="#fef2f2",
+15245:             border_width=1,
+15246:             border_color="#f87171",
+15247:             height=38,
+15248:             corner_radius=12,
+15249:             font=("Segoe UI", 13, "bold"),
+15250:             command=self._on_delete_clicked
+15251:         )
+15252:         del_btn.pack(side="left", padx=4)
+15253: 
+15254:     def _load_logo_base64(self):
+15255:         import os, base64, sys
+15256:         try:
+15257:             if getattr(sys, 'frozen', False):
+15258:                 base_dir = sys._MEIPASS
+15259:             else:
+15260:                 base_dir = os.path.dirname(os.path.abspath(__file__))
+15261:             logo_path = os.path.join(base_dir, "images", "cherry.png")
+15262:             with open(logo_path, "rb") as f:
+15263:                 return base64.b64encode(f.read()).decode("utf-8")
+15264:         except Exception as e:
+15265:             print("Logo load error:", e)
+15266:             return ""
+15267: 
+15268:     def export_data(self, fmt=None):
+15269:         """

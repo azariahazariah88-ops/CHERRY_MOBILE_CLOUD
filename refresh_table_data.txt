@@ -1,0 +1,100 @@
+17008:     def refresh_table_data(self):
+17009:         try:
+17010:             self._load_token += 1
+17011:             try: self._populate_cards([])
+17012:             except Exception: pass
+17013:             self.app.status_label.configure(text="Refreshing…")
+17014:             self.data_loaded = False
+17015:             self._suspend_auto_filter = False
+17016:             self._schedule_filter(immediate=True)
+17017:         except Exception as e:
+17018:             messagebox.showerror("Refresh failed", str(e))
+17019: 
+17020:     def parse_record_datetime(self, date_str, time_str):
+17021:         try:
+17022:             parts = date_str.strip().split("/")
+17023:             if len(parts) == 3:
+17024:                 d, m, y = parts
+17025:                 if d == "" or m == "" or y == "": return None
+17026:                 yi = int(y)
+17027:                 year = 2000 + yi if yi < 100 else yi
+17028:                 month = int(m); day = int(d)
+17029:             else:
+17030:                 return None
+17031:             th = tm = ts = 0
+17032:             try: th, tm, ts = [int(x) for x in time_str.split(":")]
+17033:             except: pass
+17034:             return datetime.datetime(year, month, day, th, tm, ts)
+17035:         except: return None
+17036: 
+17037:     def _parse_filter_datetime(self, date_str, time_str):
+17038:         try:
+17039:             parts = date_str.strip().split("/")
+17040:             if len(parts) == 3:
+17041:                 d, m, y = parts
+17042:                 yi = int(y)
+17043:                 year = 2000 + yi if yi < 100 else yi
+17044:                 month = int(m); day = int(d)
+17045:             else:
+17046:                 return None
+17047:             th = tm = ts = 0
+17048:             try: th, tm, ts = [int(x) for x in time_str.split(":")]
+17049:             except: pass
+17050:             return datetime.datetime(year, month, day, th, tm, ts)
+17051:         except: return None
+17052: 
+17053:     def _apply_filtered_rows(self, filtered_tuples):
+17054:         try:
+17055:             vis = []; table_rows = []
+17056:             for i, (r, file_idx) in enumerate(filtered_tuples):
+17057:                 display = r.copy()
+17058:                 display[0] = i + 1
+17059:                 table_rows.append(display)
+17060:                 vis.append((display, file_idx))
+17061:             self._current_visible = vis
+17062:             self._visible_file_indices = [fi for (_, fi) in vis]
+17063:             self._display_and_style_rows(table_rows)
+17064:             self._update_empty_state(len(table_rows))
+17065:         except Exception: pass
+17066:         try:
+17067:             self.app.status_label.configure(text=f"Filtered {len(self._current_visible)} records")
+17068:         except Exception: pass
+17069: 
+17070:     def _get_selected_visible(self):
+17071:         try:
+17072:             vis_indices = set()
+17073:             if hasattr(self, "sheet") and self.sheet:
+17074:                 rows = self.sheet.get_selected_rows()
+17075:                 if rows: vis_indices.update(rows)
+17076:                 else:
+17077:                     cells = self.sheet.get_selected_cells()
+17078:                     if cells: vis_indices.update(r for r, c in cells)
+17079:             if not vis_indices and hasattr(self, "_selected_card_index") and self._selected_card_index is not None:
+17080:                 vis_indices.add(self._selected_card_index)
+17081:             results = []
+17082:             for v_idx in sorted(vis_indices):
+17083:                 if 0 <= v_idx < len(self._current_visible):
+17084:                     file_idx = self._current_visible[v_idx][1]
+17085:                     results.append((v_idx, file_idx))
+17086:             return results
+17087:         except Exception: return []
+17088: 
+17089:     def _on_delete_clicked(self):
+17090:         selections = self._get_selected_visible()
+17091:         if not selections:
+17092:             messagebox.showwarning("No selection", "Select at least one row to delete.")
+17093:             return
+17094:         pw = self._ask_password_modal()
+17095:         if pw is None: return
+17096:         admin_pass = SetupDatabase.get_admin_password()
+17097:         if pw not in (admin_pass, "cherry@service", "cherryservice"):
+17098:             messagebox.showerror("Wrong password", "Password incorrect.")
+17099:             return
+17100:         count = len(selections)
+17101:         if not messagebox.askyesno("Confirm Delete",
+17102:                                    f"Delete {count} selected record(s) permanently from the database?"):
+17103:             return
+17104:         try:
+17105:             db_ids_to_delete = []
+17106:             file_indices_to_delete = set(f_idx for v_idx, f_idx in selections)
+17107:             for (row, rec_dt, meta) in self.all_data_rows:

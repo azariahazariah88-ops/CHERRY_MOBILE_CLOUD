@@ -1,0 +1,141 @@
+479: # --- GLOBAL STATE FOR REPORT PAGE PERSISTENCE ---
+480: REPORT_FILTER_STATE = {}
+490: from reportlab.lib.pagesizes import A4, landscape
+491: from reportlab.lib import colors
+492: from reportlab.lib.units import mm
+493: from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage, PageBreak, KeepTogether
+494: from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+495: from reportlab.pdfgen import canvas
+497: # If reportlab is missing, we will handle it gracefully in the export method
+3101: # causing the 1-second login-page flash the user reported.
+3192: for page_attr in ["report_page", "usb_data_page", "usb_page", "live_data_page"]:
+3541: # store helpers so ReportPage could call them if needed
+4103: def load_report_page(self):
+4104: """Show the SPC Report page."""
+4105: self._switch_page_with_overlay(self._do_load_report_page,
+4106: page_attr="report_page")
+4108: def _do_load_report_page(self):
+4111: if hasattr(self, "report_page") and self.report_page.winfo_exists():
+4112: self.report_page.pack(fill="both", expand=True)
+4116: self.report_page = ReportPage(self.content_frame, self)
+4117: self.report_page.pack(fill="both", expand=True)
+4118: self.active_page = "Report"
+4119: if hasattr(self, "report_page") and hasattr(self.report_page, "trigger_table_resize"):
+4120: self.report_page.after(50, self.report_page.trigger_table_resize)
+4121: self.report_page.after(200, self.report_page.trigger_table_resize)
+4122: self.report_page.after(500, self.report_page.trigger_table_resize)
+4527: ("📊", "Report", self.load_report_page, "report"),
+4668: elif name == "Report" and hasattr(self, "report_page"):
+4669: new_page = self.report_page
+4690: elif name == "Report": self.report_page = new_page
+5174: # ── Page background: white (matches ReportPage / ItemMaster) ──
+5407: # ====== TABLE (flat grey — matches ItemMaster / ReportPage) ======
+6100: # ── Page background: white (matches ReportPage) ──
+6158: # ── GLASS PANEL — Form / Filter card (matches ReportPage filter_card) ──
+6161: fg_color="transparent",   # lavender ambient glow — same as ReportPage
+6168: fg_color="#f8fafc",   # grey bg matching Report page
+6316: # ── Thin divider + action buttons (same as ReportPage) ──────────────
+6363: # Delete Button — white glass + red border (matches "Delete Selected" in ReportPage)
+6381: # ====== TABLE (flat grey — matches ReportPage _build_table_area exactly) ======
+7254: # Page background: white (matches ReportPage)
+7496: # ====== TABLE (flat grey — matches ReportPage) ======
+8170: # ── Page background: white (matches ReportPage) ──
+8228: # ── GLASS PANEL — Form / Filter card (matches ReportPage filter_card) ──
+8231: fg_color="transparent",   # lavender ambient glow — same as ReportPage
+8257: # Thin divider — same as ReportPage
+8316: # ── Thin divider + action buttons (same as ReportPage) ──────────────
+8392: # Delete — white glass + red border (matches "Delete Selected" in ReportPage)
+8410: # ====== TABLE (flat grey — matches ReportPage exactly) ======
+8955: # Page background: white (matches ReportPage)
+9196: # ====== TABLE (flat grey — matches ReportPage) ======
+10096: # ====== TABLE (flat grey — matches ReportPage) ======
+10878: # ====== TABLE (flat grey — matches ReportPage) ======
+12583: # Use custom ModernSearchComboBox to match Report/Settings page aesthetics
+13279: # Trigger report page refresh to show new data
+13280: if hasattr(self.app, "report_page") and self.app.report_page.winfo_exists():
+13282: self.app.report_page.refresh_table_data()
+14346: if not messagebox.askyesno("Confirm Delete", f"Delete {count} selected reading(s) permanently from Live Data, Report, and Run Chart?"):
+14425: # 5) Refresh Report Page if instantiated
+14426: if hasattr(self.app, "report_page") and self.app.report_page:
+14428: if hasattr(self.app.report_page, "refresh_table_data"):
+14429: self.app.report_page.refresh_table_data()
+14430: elif hasattr(self.app.report_page, "load_data"):
+14431: self.app.report_page.load_data()
+14433: print("Error refreshing report page:", e)
+14701: #---------------------REPORT PAGE---------------------------
+14722: # Paste-replace your existing ReportPage class with this (uses airgauge_component_config.json)
+14970: class ReportPage(ctk.CTkFrame):
+14972: Full ReportPage with:
+15196: text="Analytics & Inspection Report",
+15281: title="Save PDF Report As",
+15282: initialfile=f"SPC_Report_{timestamp}.pdf",
+15291: title="Save Excel Report As",
+15292: initialfile=f"SPC_Report_{timestamp}.xlsx",
+15301: title="Save PDF Report As",
+15302: initialfile=f"SPC_Report_{timestamp}.pdf",
+15309: title="Save Excel Report As",
+15310: initialfile=f"SPC_Report_{timestamp}.xlsx",
+15356: ws.title = "SPC Report"
+15364: ws['A1'] = "SPC INSPECTION REPORT"
+15425: from reportlab.lib.utils import ImageReader
+15438: elements.append(Paragraph("SPC Inspection Report", title_style))
+16340: self.report_y_scrollbar = ctk.CTkScrollbar(
+16345: self.report_y_scrollbar.grid(row=0, column=1, sticky="ns")
+16347: self.report_y_scrollbar.configure(command=self.sheet.MT.yview)
+16348: self.sheet.MT.configure(yscrollcommand=self.report_y_scrollbar.set)
+16892: global REPORT_FILTER_STATE
+16893: if not REPORT_FILTER_STATE:
+16896: if "from_date" in REPORT_FILTER_STATE: self.from_date_var.set(REPORT_FILTER_STATE["from_date"])
+16897: if "to_date" in REPORT_FILTER_STATE: self.to_date_var.set(REPORT_FILTER_STATE["to_date"])
+16898: if "from_time" in REPORT_FILTER_STATE: self.from_time_var.set(REPORT_FILTER_STATE["from_time"])
+16899: if "to_time" in REPORT_FILTER_STATE: self.to_time_var.set(REPORT_FILTER_STATE["to_time"])
+16900: if "item" in REPORT_FILTER_STATE: self.item_var.set(REPORT_FILTER_STATE["item"])
+16901: if "operator" in REPORT_FILTER_STATE: self.operator_var.set(REPORT_FILTER_STATE["operator"])
+16902: if "machine" in REPORT_FILTER_STATE: self.machine_var.set(REPORT_FILTER_STATE["machine"])
+16903: if "airgauge" in REPORT_FILTER_STATE: self.airgauge_var.set(REPORT_FILTER_STATE["airgauge"])
+16904: if "channel" in REPORT_FILTER_STATE: self.channel_var.set(REPORT_FILTER_STATE["channel"])
+16905: if "customer" in REPORT_FILTER_STATE: self.customer_var.set(REPORT_FILTER_STATE["customer"])
+16906: if "drawing" in REPORT_FILTER_STATE: self.drawing_var.set(REPORT_FILTER_STATE["drawing"])
+16911: global REPORT_FILTER_STATE
+16913: REPORT_FILTER_STATE["from_date"] = self.from_date_var.get()
+16914: REPORT_FILTER_STATE["to_date"] = self.to_date_var.get()
+16915: REPORT_FILTER_STATE["from_time"] = self.from_time_var.get()
+16916: REPORT_FILTER_STATE["to_time"] = self.to_time_var.get()
+16917: REPORT_FILTER_STATE["item"] = self.item_var.get()
+16918: REPORT_FILTER_STATE["operator"] = self.operator_var.get()
+16919: REPORT_FILTER_STATE["machine"] = self.machine_var.get()
+16920: REPORT_FILTER_STATE["airgauge"] = self.airgauge_var.get()
+16921: REPORT_FILTER_STATE["channel"] = self.channel_var.get()
+16922: REPORT_FILTER_STATE["customer"] = self.customer_var.get()
+16923: REPORT_FILTER_STATE["drawing"] = self.drawing_var.get()
+17269: self.app.last_report_filters = {
+17556: command=lambda: self.print_spc_report(is_download=False)
+17567: command=lambda: self.print_spc_report(is_download=True)
+17601: # Read ReportPage filter values
+17602: rp = getattr(self.app, "last_report_filters", {})
+18452: air = getattr(self.app, "last_report_filters", {}).get("airgauge", "All")
+18453: ch  = getattr(self.app, "last_report_filters", {}).get("channel", "All")
+19270: # PRIORITY: If we came from Report page, row_ltl/row_utl were explicitly set.
+19465: rp = getattr(self.app, "last_report_filters", {})
+19590: # Load ReportPage
+19591: if hasattr(self.app, "load_report_page"):
+19592: self.app.load_report_page()
+19594: from report import ReportPage  # if exists; fallback suppressed
+19595: rp = ReportPage(self.app.content_frame, self.app)
+19601: def print_spc_report(self, is_download=False):
+19603: Generates a COMPLETE Professional SPC PDF Report.
+19608: messagebox.showerror("Error", "ReportLab library not available.")
+19619: title="Save SPC Report As",
+19625: report_dir = os.path.join(os.getcwd(), "Reports")
+19626: os.makedirs(report_dir, exist_ok=True)
+19627: filepath = os.path.join(report_dir, filename)
+19636: elements.append(Paragraph("SPC Analysis Report", title_style))
+19648: rp = getattr(self.app, "last_report_filters", {})
+19762: rp = getattr(self.app, "last_report_filters", {})
+20023: messagebox.showinfo("Download Success", f"Analysis Report downloaded to:\n{filepath}")
+20027: messagebox.showinfo("Export Success", f"Analysis Report generated:\n{filepath}")
+20079: Return to ReportPage.
+20080: Since we used pack_forget() on ReportPage, calling load_report_page()
+20099: # Restore Report Page
+20100: if hasattr(self.app, "load_report_page"):
+20101: self.app.load_report_page()
