@@ -1,18 +1,31 @@
 /*
-  ESP32 TCP MASTER - V9 ZERO DATA LOSS
-  ======================================
-  FIXES from V8:
-  1. FIXED: static buf[] leaked stale zero bytes → now local + full memset
-  2. FIXED: Data output wrapped with "DATA:" prefix for unambiguous parsing
-  3. FIXED: RSSI no longer uses *..# framing (was confused with data records)
-  4. FIXED: Serial.flush() after data print + increased pacing delay
-  5. FIXED: All debug prints prefixed with [DBG] to never confuse Python
+  ESP32 TCP MASTER - V10 BULLETPROOF ZERO DATA LOSS
+  ==================================================
+  Architecture change from V9:
   
-  UNCHANGED:
-  - NO retry limit — resends forever until 59-char string arrives
-  - Strict per-byte validation (every position checked)
-  - No artificial reconstruction (full 59-char from slave)
-  - Dynamic slave IPs with NVS persistence
+  PROBLEM: V9 called Serial.flush() + delay(25) INSIDE the TCP loop.
+  With MAX_BATCH=1 on the slave and 5000 records, that's 5000 × ~75ms = 
+  375 seconds of blocking. The slave's 5000ms ACK_TIMEOUT fires, the TCP 
+  connection breaks, and records are silently lost or re-sent into limbo.
+
+  SOLUTION: Decouple networking from serial output using a FreeRTOS queue.
+
+  Core 0 (loop):  TCP networking — drains slave at wire speed, pushes 
+                   validated payloads into a RAM queue, sends ACK instantly.
+  Core 1 (task):  Serial printing — pops from queue, prints DATA: lines 
+                   with proper USB pacing (delay + flush). Never blocks TCP.
+
+  PROTOCOL (unchanged, wire-compatible with slave_v9):
+    Master → Slave:  REQ\n
+    Slave  → Master: DATA:<id>,<59-char-payload>,<2-hex-checksum>\n  or  NONE\n
+    Master → Slave:  ACK:<id-ranges>\n  or  NACK\n  or  DONE\n
+
+  SAFETY GUARANTEES:
+  - Record is ACK'd to slave ONLY after it is successfully queued in RAM
+  - If queue is full, master NACKs → slave resends (backpressure)
+  - If parse/validation fails, master NACKs → slave resends (retry forever)
+  - Duplicate detection via circular ID cache (unchanged from V9)
+  - Queue depth = 512 records = ~32KB RAM — fits easily in ESP32's 320KB
 */
 
 #include <WiFi.h>
@@ -21,11 +34,14 @@
 #include <map>
 #include <Preferences.h>
 
-#define SERVER_PORT 6000
-#define BUF_SIZE 8192
-#define TIMEOUT_MS 5000
-#define RECORD_MAX_LEN 256
-#define MAX_SLAVES 10
+// ===================== CONFIGURATION =====================
+#define SERVER_PORT    6000
+#define TIMEOUT_MS     5000    // Must be < slave's ACK_TIMEOUT (5000ms)
+#define CONNECT_MS     3000    // TCP connect timeout per slave
+#define MAX_SLAVES     10
+#define QUEUE_DEPTH    512     // FreeRTOS queue depth (records in RAM)
+#define SERIAL_PACE_MS 20     // Delay between serial prints (USB pacing)
+#define PAYLOAD_BUF_SZ 64     // Buffer size for queue items (59 chars + null + margin)
 
 IPAddress local_IP(192, 168, 0, 10);
 IPAddress gateway(192, 168, 0, 1);
@@ -33,6 +49,7 @@ IPAddress subnet(255, 255, 255, 0);
 const char* ssid     = "R&D";
 const char* password = "Cherryr&d";
 
+// ===================== GLOBALS =====================
 std::vector<String> slave_ips;
 Preferences preferences;
 
@@ -48,19 +65,29 @@ struct SlaveTracker {
 std::map<String, SlaveTracker> slave_trackers;
 
 enum MasterState { IDLE, RUNNING };
-MasterState masterState = IDLE;
+volatile MasterState masterState = IDLE;   // volatile: written from loop, read from task
 String cmdBuffer = "";
+
+// FreeRTOS queue: each item is a fixed-size char buffer holding one 59-char payload
+QueueHandle_t serialQueue = NULL;
+
+// Statistics (for debug monitoring)
+volatile uint32_t stat_queued   = 0;  // Total records pushed to queue
+volatile uint32_t stat_printed  = 0;  // Total records printed to serial
+volatile uint32_t stat_nacks    = 0;  // Total NACKs sent (queue full or validation fail)
+volatile uint32_t stat_dupes    = 0;  // Total duplicates skipped
 
 // ==========================================================
 // HELPERS
 // ==========================================================
 
-bool seenBefore(String ip, uint32_t id) {
+bool seenBefore(const String &ip, uint32_t id) {
   SlaveTracker &t = slave_trackers[ip];
   for (int i = 0; i < t.recent_count; ++i) {
     int idx = (t.recent_put - 1 - i + RECENT_ID_CACHE) % RECENT_ID_CACHE;
     if (t.recent_ids[idx] == id) return true;
   }
+  // Reset tracker if IDs wrapped around or slave restarted
   if (t.last_processed_id > id + 100) {
     t.last_processed_id = 0;
     t.recent_count = 0;
@@ -69,7 +96,7 @@ bool seenBefore(String ip, uint32_t id) {
   return false;
 }
 
-void markSeen(String ip, uint32_t id) {
+void markSeen(const String &ip, uint32_t id) {
   SlaveTracker &t = slave_trackers[ip];
   if (id > t.last_processed_id) t.last_processed_id = id;
   t.recent_ids[t.recent_put] = id;
@@ -98,35 +125,43 @@ String buildRanges(const std::vector<uint32_t> &ids) {
   return out;
 }
 
-bool parseRecord(const char* recStart, int recLen, String &payloadOut, uint32_t &idOut) {
-  if (recLen <= 0 || recLen >= RECORD_MAX_LEN) return false;
-  char tmp[RECORD_MAX_LEN];
-  memcpy(tmp, recStart, recLen);
-  tmp[recLen] = '\0';
+// ==========================================================
+// RECORD PARSING
+// ==========================================================
+// Slave sends: DATA:<id>,<59-char-payload>,<2-hex-checksum>\n
+// After stripping "DATA:" prefix, each record is: <id>,<payload>,<hex-cs>
+// With MAX_BATCH=1, there's exactly one record per line (no ';' separators).
 
-  char *sep1 = strchr(tmp, ',');
-  if (!sep1) return false;
-  char *sep2 = strrchr(tmp, ',');
-  if (!sep2 || sep1 == sep2) return false;
+bool parseRecord(const String &record, String &payloadOut, uint32_t &idOut) {
+  int firstComma = record.indexOf(',');
+  if (firstComma <= 0) return false;
 
-  *sep1 = '\0'; *sep2 = '\0';
-  char *idstr = tmp, *payload = sep1 + 1, *csstr = sep2 + 1;
+  int lastComma = record.lastIndexOf(',');
+  if (lastComma <= firstComma) return false;
 
+  String idStr      = record.substring(0, firstComma);
+  String payloadStr = record.substring(firstComma + 1, lastComma);
+  String csStr      = record.substring(lastComma + 1);
+
+  // Parse ID
   char *endptr = nullptr;
-  unsigned long idval = strtoul(idstr, &endptr, 10);
-  if (idval == 0 && idstr == endptr) return false;
+  unsigned long idVal = strtoul(idStr.c_str(), &endptr, 10);
+  if (endptr == idStr.c_str()) return false;  // No digits parsed
 
-  uint8_t rx_cs = (uint8_t)strtoul(csstr, NULL, 16);
-  if (checksum8(payload) != rx_cs) return false;
+  // Verify checksum
+  uint8_t rxCs = (uint8_t)strtoul(csStr.c_str(), NULL, 16);
+  if (checksum8(payloadStr.c_str()) != rxCs) return false;
 
-  payloadOut = String(payload);
-  idOut = (uint32_t)idval;
+  payloadOut = payloadStr;
+  idOut = (uint32_t)idVal;
   return true;
 }
 
 // ==========================================================
-// STRICT PER-BYTE VALIDATOR
+// STRICT PER-BYTE VALIDATOR (59-char payload)
 // ==========================================================
+// Format: *<18 digits/spaces><sign><18 digits/spaces><A-Z><19 digits/spaces>#
+//         0 1----------18    19    20----------37     38   39----------57    58
 bool checkIsPristine(const String &p) {
   if ((int)p.length() != 59)                                     return false;
   if (p[0]  != '*')                                              return false;
@@ -140,7 +175,7 @@ bool checkIsPristine(const String &p) {
 }
 
 // ==========================================================
-// IP PERSISTENCE
+// IP PERSISTENCE (NVS)
 // ==========================================================
 void saveIPs() {
   String out = "";
@@ -187,7 +222,7 @@ void deleteIP(String ip) {
 }
 
 // ==========================================================
-// SERIAL COMMANDS
+// SERIAL COMMANDS (processed on Core 0 / loop)
 // ==========================================================
 void handleSerialInput() {
   while (Serial.available()) {
@@ -203,11 +238,20 @@ void handleSerialInput() {
       }
       cmd.toUpperCase();
 
-      if      (cmd == "START")                         { masterState = RUNNING; Serial.println("[DBG] START received"); }
-      else if (cmd == "STOP")                          { masterState = IDLE; Serial.println("[DBG] STOP received"); }
-      else if (cmd == "PING")                          { Serial.println("PONG"); Serial.flush(); }
-      else if (cmd == "ADD_IP"    && arg.length() > 0) addIP(arg);
-      else if (cmd == "DELETE_IP" && arg.length() > 0) deleteIP(arg);
+      if      (cmd == "START") { 
+        masterState = RUNNING; 
+        Serial.println("[DBG] START received"); 
+      }
+      else if (cmd == "STOP") { 
+        masterState = IDLE; 
+        Serial.println("[DBG] STOP received"); 
+      }
+      else if (cmd == "PING") { 
+        Serial.println("PONG"); 
+        Serial.flush(); 
+      }
+      else if (cmd == "ADD_IP"    && arg.length() > 0) { addIP(arg); }
+      else if (cmd == "DELETE_IP" && arg.length() > 0) { deleteIP(arg); }
       else if (cmd == "CLEAR_IP") {
         slave_ips.clear(); slave_trackers.clear(); saveIPs();
       }
@@ -216,6 +260,11 @@ void handleSerialInput() {
         for (size_t i = 0; i < slave_ips.size(); i++) {
           Serial.println(slave_ips[i]); delay(5);
         }
+      }
+      else if (cmd == "STATUS") {
+        Serial.printf("[DBG] queued=%u printed=%u nacks=%u dupes=%u qFree=%u/%u\n",
+                      stat_queued, stat_printed, stat_nacks, stat_dupes,
+                      (uint32_t)uxQueueSpacesAvailable(serialQueue), (uint32_t)QUEUE_DEPTH);
       }
       cmdBuffer = "";
     } else {
@@ -227,19 +276,99 @@ void handleSerialInput() {
 }
 
 // ==========================================================
+// FREERTOS SERIAL PRINT TASK (runs on Core 1)
+// ==========================================================
+// This task is the ONLY writer to Serial for DATA: lines.
+// It runs independently of the TCP networking loop on Core 0.
+// It paces output with delay(SERIAL_PACE_MS) + Serial.flush()
+// to prevent USB buffer overruns without ever blocking TCP.
+
+void serialPrintTask(void *pvParameters) {
+  char buf[PAYLOAD_BUF_SZ];
+
+  for (;;) {
+    // Block forever waiting for next item — zero CPU when idle
+    if (xQueueReceive(serialQueue, buf, portMAX_DELAY) == pdPASS) {
+      Serial.print("DATA:");
+      Serial.println(buf);
+      Serial.flush();
+      stat_printed++;
+      delay(SERIAL_PACE_MS);
+    }
+  }
+}
+
+// ==========================================================
+// TCP: Read one full line from client with timeout
+// ==========================================================
+// Returns empty string on timeout/disconnect.
+// Uses character-by-character reading to avoid readStringUntil's
+// internal timeout interference with our own timeout logic.
+
+String readLineFromClient(WiFiClient &client, unsigned long timeoutMs) {
+  String result = "";
+  result.reserve(128);
+  unsigned long deadline = millis() + timeoutMs;
+
+  while (millis() < deadline) {
+    if (!client.connected()) return "";
+
+    if (client.available()) {
+      char c = client.read();
+      if (c == '\n') return result;
+      if (c != '\r') result += c;
+      // Don't reset deadline — total timeout from call start
+    } else {
+      delay(1);  // Yield briefly, don't spin-wait
+    }
+  }
+  return "";  // Timeout
+}
+
+// ==========================================================
 // SETUP
 // ==========================================================
 void setup() {
-  Serial.setTxBufferSize(8192);
+  Serial.setTxBufferSize(8192);    // Large USB TX buffer
+  Serial.setRxBufferSize(1024);    // Generous RX buffer for commands
   Serial.begin(115200);
   delay(1000);
-  Serial.println("[DBG] === MASTER V9 ZERO DATA LOSS ===");
+  Serial.println("[DBG] === MASTER V10 BULLETPROOF ===");
 
+  // Create FreeRTOS queue BEFORE starting the print task
+  serialQueue = xQueueCreate(QUEUE_DEPTH, PAYLOAD_BUF_SZ);
+  if (serialQueue == NULL) {
+    Serial.println("[DBG] FATAL: Failed to create queue!");
+    while (true) delay(1000);  // Halt — can't operate without queue
+  }
+  Serial.printf("[DBG] Queue created: %u slots x %u bytes = %u bytes RAM\n",
+                QUEUE_DEPTH, PAYLOAD_BUF_SZ, QUEUE_DEPTH * PAYLOAD_BUF_SZ);
+
+  // Launch serial print task on Core 1 (loop() runs on Core 0 on ESP32-Arduino)
+  // Stack: 4096 bytes (plenty for Serial.println + small buffer)
+  // Priority: 2 (higher than loop's default 1, so prints get CPU time)
+  BaseType_t taskResult = xTaskCreatePinnedToCore(
+    serialPrintTask,   // Function
+    "SerialPrint",     // Name
+    4096,              // Stack
+    NULL,              // Parameter
+    2,                 // Priority (higher than loop)
+    NULL,              // Task handle (not needed)
+    1                  // Core 1
+  );
+  if (taskResult != pdPASS) {
+    Serial.println("[DBG] FATAL: Failed to create SerialPrint task!");
+    while (true) delay(1000);
+  }
+  Serial.println("[DBG] SerialPrint task started on Core 1");
+
+  // NVS for slave IP persistence
   preferences.begin("master_config", false);
   loadIPs();
   masterState = IDLE;
 
-  WiFi.setSleep(false);
+  // WiFi setup
+  WiFi.setSleep(false);            // Disable WiFi modem sleep for latency
   WiFi.config(local_IP, gateway, subnet);
   WiFi.begin(ssid, password);
   Serial.println("[DBG] Connecting to WiFi...");
@@ -255,17 +384,16 @@ void setup() {
 }
 
 // ==========================================================
-// LOOP
+// LOOP (Core 0 — TCP Networking)
 // ==========================================================
 void loop() {
-  // ALWAYS process serial commands — even during WiFi reconnect
-  // Otherwise START/STOP from Python get lost
+  // ── 1. Always process serial commands (START/STOP/PING etc.) ──
   handleSerialInput();
 
-  // ALWAYS send RSSI heartbeat (0 when disconnected)
-  static unsigned long last_rssi = 0;
-  if (millis() - last_rssi >= 2000) {
-    last_rssi = millis();
+  // ── 2. RSSI heartbeat every 2 seconds ──
+  static unsigned long lastRssi = 0;
+  if (millis() - lastRssi >= 2000) {
+    lastRssi = millis();
     if (WiFi.status() == WL_CONNECTED) {
       Serial.printf("RSSI:%d\n", WiFi.RSSI());
     } else {
@@ -274,130 +402,173 @@ void loop() {
     Serial.flush();
   }
 
+  // ── 3. WiFi reconnect ──
   if (WiFi.status() != WL_CONNECTED) {
-    WiFi.disconnect(); WiFi.setSleep(false);
+    WiFi.disconnect();
+    WiFi.setSleep(false);
     WiFi.config(local_IP, gateway, subnet);
     WiFi.begin(ssid, password);
     unsigned long tw = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - tw < 5000) delay(200);
+    while (WiFi.status() != WL_CONNECTED && millis() - tw < 5000) {
+      handleSerialInput();   // Stay responsive during reconnect
+      delay(200);
+    }
     return;
   }
 
-  if (masterState != RUNNING || slave_ips.empty()) { delay(500); return; }
+  // ── 4. Wait if not running or no slaves ──
+  if (masterState != RUNNING || slave_ips.empty()) {
+    delay(100);
+    return;
+  }
 
+  // ── 5. Poll each slave ──
   for (size_t s = 0; s < slave_ips.size(); s++) {
     if (masterState != RUNNING) break;
+    handleSerialInput();
 
     String slaveIP = slave_ips[s];
-    IPAddress targetIP; targetIP.fromString(slaveIP);
+    IPAddress targetIP;
+    targetIP.fromString(slaveIP);
 
     WiFiClient client;
-    if (!client.connect(targetIP, SERVER_PORT, 3000)) continue;
+    client.setNoDelay(true);   // Disable Nagle's — send ACKs immediately
+    if (!client.connect(targetIP, SERVER_PORT, CONNECT_MS)) {
+      continue;  // Slave unreachable, try next
+    }
 
-    bool slave_drained = false;
+    // ── Drain this slave: REQ → parse → queue → ACK, repeat until NONE ──
+    bool slaveDrained = false;
 
-    while (!slave_drained && masterState == RUNNING && client.connected()) {
+    while (!slaveDrained && masterState == RUNNING && client.connected()) {
       handleSerialInput();
       if (masterState != RUNNING) break;
 
+      // ── Send REQ ──
       client.print("REQ\n");
       client.flush();
 
-      // ====== FIX #1: STATIC buffer, FULLY zeroed every cycle ======
-      // Static to avoid 8KB stack allocation (causes stack overflow)
-      // Full memset each cycle — impossible to leak stale data
-      static char buf[BUF_SIZE];
-      memset(buf, 0, sizeof(buf));
-      int idx = 0;
-      bool endOfBatch = false;
-      unsigned long to = millis();
+      // ── Read response line ──
+      String line = readLineFromClient(client, TIMEOUT_MS);
 
-      while (millis() - to < TIMEOUT_MS && idx < BUF_SIZE - 1) {
-        if (masterState != RUNNING) { slave_drained = true; break; }
-        while (client.available() && idx < BUF_SIZE - 1) {
-          char c = client.read();
-          buf[idx++] = c;
-          to = millis();
-          if (c == '\n') { endOfBatch = true; break; }
-        }
-        if (endOfBatch) break;
-        delay(2);
-      }
+      // Timeout or disconnect — break out, will reconnect next cycle
+      if (line.length() == 0 && !client.connected()) break;
+      if (line.length() == 0) break;  // Timeout
 
-      if (slave_drained) break;
-      if (!endOfBatch) { break; }  // Timeout — break cleanly, reconnect
-
-      buf[idx] = '\0';
-
-      if (idx == 0 || strstr(buf, "NONE")) {
-        client.print("DONE\n"); client.flush();
-        slave_drained = true;
+      // ── NONE response: slave queue is empty ──
+      if (line == "NONE" || line.startsWith("NONE")) {
+        client.print("DONE\n");
+        client.flush();
+        slaveDrained = true;
         break;
       }
 
-      // STOP-ON-FIRST-FAILURE
-      std::vector<uint32_t> ids_to_ack;
-      char *pos = buf;
-      if (strncmp(buf, "DATA:", 5) == 0) pos += 5;
-      bool batch_ok = true;
-
-      while (batch_ok && *pos != '\0') {
-        char *tokEnd = pos;
-        while (*tokEnd && *tokEnd != ';' && *tokEnd != '\n' && *tokEnd != '\r') tokEnd++;
-
-        int tokLen = tokEnd - pos;
-        if (tokLen > 0) {
-          String payload;
-          uint32_t id = 0;
-
-          if (!parseRecord(pos, tokLen, payload, id)) {
-            batch_ok = false;
-            Serial.println("[DBG] parseRecord FAIL. Will NACK and RETRY.");
-            break;
-          }
-
-          if (seenBefore(slaveIP, id)) {
-            ids_to_ack.push_back(id);
-          } else {
-            // PAYLOAD IS ALREADY FULL 59-CHAR STRING — NO RECONSTRUCTION
-            if (checkIsPristine(payload)) {
-              // ====== FIX #2: DATA: prefix for unambiguous framing ======
-              // Python will ONLY parse lines starting with "DATA:"
-              // All debug/status lines use [DBG] or other prefixes
-              Serial.print("DATA:");
-              Serial.println(payload);
-              Serial.flush();    // FIX #4: Force USB TX buffer flush
-              delay(25);         // FIX #5: Increased pacing for USB reliability
-              ids_to_ack.push_back(id);
-              markSeen(slaveIP, id);
-            } else {
-              batch_ok = false;
-              Serial.printf("[DBG] isPristine FAIL id=%u len=%u. NACK+RETRY.\n",
-                            id, payload.length());
-              break;
-            }
-          }
-        }
-        if (*tokEnd == '\0') break;
-        pos = tokEnd + 1;
-        while (*pos == ';' || *pos == '\n' || *pos == '\r') pos++;
-      }
-
-      if (!ids_to_ack.empty()) {
-        std::sort(ids_to_ack.begin(), ids_to_ack.end());
-        ids_to_ack.erase(std::unique(ids_to_ack.begin(), ids_to_ack.end()), ids_to_ack.end());
-        client.print("ACK:" + buildRanges(ids_to_ack) + "\n");
-        client.flush();
-      } else {
-        // NACK — slave will resend the SAME record. NO LIMIT. NEVER GIVES UP.
+      // ── DATA: response ──
+      if (!line.startsWith("DATA:")) {
+        // Unexpected response — NACK and retry
         client.print("NACK\n");
         client.flush();
-        Serial.println("[DBG] NACK sent. Slave will resend. NEVER giving up.");
+        stat_nacks++;
+        Serial.printf("[DBG] Unexpected response from %s: %.30s...\n", slaveIP.c_str(), line.c_str());
+        continue;
       }
-      delay(50);
+
+      // Strip "DATA:" prefix
+      String recordStr = line.substring(5);
+      recordStr.trim();
+
+      if (recordStr.length() == 0) {
+        client.print("NACK\n");
+        client.flush();
+        stat_nacks++;
+        continue;
+      }
+
+      // ── Parse: split on semicolons for batch support ──
+      // (Slave V9 uses MAX_BATCH=1, so typically one record, but handle multiple for robustness)
+      std::vector<uint32_t> idsToAck;
+      bool batchOk = true;
+      int startIdx = 0;
+
+      while (batchOk && startIdx < (int)recordStr.length()) {
+        int semiIdx = recordStr.indexOf(';', startIdx);
+        if (semiIdx == -1) semiIdx = recordStr.length();
+
+        String oneRecord = recordStr.substring(startIdx, semiIdx);
+        oneRecord.trim();
+        startIdx = semiIdx + 1;
+
+        if (oneRecord.length() == 0) continue;
+
+        String payload;
+        uint32_t id = 0;
+
+        // ── Parse record: <id>,<payload>,<hex-checksum> ──
+        if (!parseRecord(oneRecord, payload, id)) {
+          batchOk = false;
+          Serial.printf("[DBG] Parse FAIL on record from %s. NACK.\n", slaveIP.c_str());
+          break;
+        }
+
+        // ── Duplicate check ──
+        if (seenBefore(slaveIP, id)) {
+          idsToAck.push_back(id);  // Re-ACK duplicates so slave advances
+          stat_dupes++;
+          continue;
+        }
+
+        // ── Strict 59-char validation ──
+        if (!checkIsPristine(payload)) {
+          batchOk = false;
+          Serial.printf("[DBG] Pristine FAIL id=%u len=%d from %s. NACK.\n",
+                        id, (int)payload.length(), slaveIP.c_str());
+          break;
+        }
+
+        // ── Push to FreeRTOS queue ──
+        // Copy payload into fixed-size buffer for queue
+        char qBuf[PAYLOAD_BUF_SZ];
+        memset(qBuf, 0, sizeof(qBuf));
+        strncpy(qBuf, payload.c_str(), PAYLOAD_BUF_SZ - 1);
+
+        // Wait up to 1000ms if queue is full (backpressure)
+        if (xQueueSend(serialQueue, qBuf, pdMS_TO_TICKS(1000)) == pdPASS) {
+          idsToAck.push_back(id);
+          markSeen(slaveIP, id);
+          stat_queued++;
+        } else {
+          // Queue stayed full for 1 second — NACK to tell slave to resend
+          batchOk = false;
+          stat_nacks++;
+          Serial.printf("[DBG] Queue FULL for 1s! id=%u. NACK.\n", id);
+          break;
+        }
+      }
+
+      // ── Send ACK or NACK ──
+      if (batchOk && !idsToAck.empty()) {
+        std::sort(idsToAck.begin(), idsToAck.end());
+        idsToAck.erase(std::unique(idsToAck.begin(), idsToAck.end()), idsToAck.end());
+        String ackMsg = "ACK:" + buildRanges(idsToAck) + "\n";
+        client.print(ackMsg);
+        client.flush();
+      } else {
+        client.print("NACK\n");
+        client.flush();
+        stat_nacks++;
+      }
+
+      // No delay here! TCP runs at full speed. Pacing happens in the serial task.
     }
 
-    if (client) { client.flush(); delay(10); client.stop(); }
-    delay(50);
+    // ── Clean up connection ──
+    if (client.connected()) {
+      client.flush();
+      delay(5);
+      client.stop();
+    }
+
+    // Tiny yield between slaves (not per-record!)
+    delay(10);
   }
 }
