@@ -1,7 +1,7 @@
 # ---------------- Standard Library ----------------
 import os
 import json
-import sqlite3
+
 import time
 import queue
 import threading
@@ -35,6 +35,7 @@ import tksheet
 import tempfile
 
 from ui_animations import Easing, AnimationHelper, HoverAnimation
+from database_manager import DatabaseManager
 
 class ModernCardFrame(ctk.CTkFrame):
     """
@@ -520,6 +521,9 @@ def data_path(relative_path):
         base_path = os.path.abspath(".")
     return os.path.join(base_path, relative_path)
 
+# ── Global Database Manager Instance ──
+db = DatabaseManager(data_path)
+
 # --- WINDOWS 10/11 HIGH DPI FIX ---
 try:
     import ctypes
@@ -610,34 +614,7 @@ COMP_FILE = "airgauge_component_config.json"
 
 def load_component_map():
     """Load component configuration from SQLite."""
-    try:
-        conn = sqlite3.connect(data_path("component_setup.db"))
-        cursor = conn.cursor()
-        comp_map = {}
-        try:
-            cursor.execute("SELECT airgauge_id, channel, drawing_value, properties FROM component_setup")
-            rows = cursor.fetchall()
-            for ag_id, ch, dv, props_str in rows:
-                if ag_id not in comp_map: comp_map[ag_id] = {}
-                if ch not in comp_map[ag_id]: comp_map[ag_id][ch] = {}
-                try: comp_map[ag_id][ch][dv] = json.loads(props_str)
-                except: comp_map[ag_id][ch][dv] = {}
-        except sqlite3.OperationalError:
-            # Fallback for unmigrated DB
-            cursor.execute("SELECT airgauge_id, channel, properties FROM component_setup")
-            rows = cursor.fetchall()
-            for ag_id, ch, props_str in rows:
-                if ag_id not in comp_map: comp_map[ag_id] = {}
-                if ch not in comp_map[ag_id]: comp_map[ag_id][ch] = {}
-                try: 
-                    p = json.loads(props_str)
-                    dv = p.get("drawing_value", "DEFAULT")
-                    comp_map[ag_id][ch][dv] = p
-                except: pass
-        conn.close()
-        return comp_map
-    except Exception:
-        return {}
+    return db.load_component_map()
 
 # Load once globally
 COMP_MAP = load_component_map()
@@ -2187,11 +2164,7 @@ class ResetPasswordDialog(ctk.CTkToplevel):
             return
         try:
             company = SetupDatabase.get_company_name()
-            conn    = sqlite3.connect(data_path(SetupDatabase.DB_FILE))
-            cursor  = conn.cursor()
-            cursor.execute("SELECT address FROM setup_info LIMIT 1")
-            row = cursor.fetchone()
-            conn.close()
+            row = db._execute(db.DB_APP_DATA, "SELECT address FROM setup_info LIMIT 1", fetchone=True)
             address = row[0] if row and row[0] else ""
 
             SetupDatabase.save_setup_info(company, address, new_pass, new_name)
@@ -2209,570 +2182,60 @@ class ResetPasswordDialog(ctk.CTkToplevel):
 
 
 class SetupDatabase:
+    """Thin wrapper delegating all DB operations to the global DatabaseManager (db).
+    Preserves the static-method interface used throughout the application.
+    """
     DB_FILE = "app_data.db"
-
-    # --- 10 Cherry Service Accounts (hardcoded, give one to each customer) ---
-    CHERRY_SERVICE_ACCOUNTS = {
-        "CHERRY-SVC-001": "Svc@Cherry#579",
-        "CHERRY-SVC-002": "Svc@Cherry#938",
-        "CHERRY-SVC-003": "Svc@Cherry#427",
-        "CHERRY-SVC-004": "Svc@Cherry#766",
-        "CHERRY-SVC-005": "Svc@Cherry#095",
-        "CHERRY-SVC-006": "Svc@Cherry#624",
-        "CHERRY-SVC-007": "Svc@Cherry#813",
-        "CHERRY-SVC-008": "Svc@Cherry#722",
-        "CHERRY-SVC-009": "Svc@Cherry#091",
-        "CHERRY-SVC-010": "Svc@Cherry#400",
-        "cherryservice": "cherry@service",
-    }
-    MAX_CHERRY_USES = 3  # Each Cherry ID can be used at most 3 times
+    CHERRY_SERVICE_ACCOUNTS = DatabaseManager.CHERRY_SERVICE_ACCOUNTS
+    MAX_CHERRY_USES = DatabaseManager.MAX_CHERRY_USES
 
     @staticmethod
     def init_db():
-        conn = sqlite3.connect(data_path(SetupDatabase.DB_FILE))
-        cursor = conn.cursor()
-        # Create table with admin_name
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS setup_info (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                company_name TEXT,
-                address TEXT,
-                admin_password TEXT,
-                admin_name TEXT
-            )
-        """)
-
-        # Cherry service usage tracking table
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS cherry_service_usage (
-                cherry_id TEXT PRIMARY KEY,
-                use_count INTEGER DEFAULT 0
-            )
-        """)
-
-        # New Master Tables
-        conn_emp = sqlite3.connect(data_path("employee_master.db"))
-        conn_emp.cursor().execute("""
-            CREATE TABLE IF NOT EXISTS employee_master (
-                id TEXT PRIMARY KEY,
-                name TEXT,
-                description TEXT,
-                phone TEXT
-            )
-        """)
-        conn_emp.commit()
-        conn_emp.close()
-
-        conn_mac = sqlite3.connect(data_path("machine_master.db"))
-        conn_mac.cursor().execute("""
-            CREATE TABLE IF NOT EXISTS machine_master (
-                code TEXT PRIMARY KEY,
-                name TEXT,
-                description TEXT
-            )
-        """)
-        conn_mac.commit()
-        conn_mac.close()
-
-        conn_cust = sqlite3.connect(data_path("customers.db"))
-        conn_cust.cursor().execute("""
-            CREATE TABLE IF NOT EXISTS customers (
-                code TEXT PRIMARY KEY,
-                name TEXT,
-                description TEXT,
-                email TEXT,
-                phone TEXT
-            )
-        """)
-        conn_cust.commit()
-        conn_cust.close()
-
-        conn_item = sqlite3.connect(data_path("items.db"))
-        conn_item.cursor().execute("""
-            CREATE TABLE IF NOT EXISTS items (
-                code TEXT PRIMARY KEY,
-                drawing_no TEXT,
-                name TEXT,
-                revision_no TEXT
-            )
-        """)
-        conn_item.commit()
-        conn_item.close()
-
-        conn_proc = sqlite3.connect(data_path("process_master.db"))
-        conn_proc.cursor().execute("""
-            CREATE TABLE IF NOT EXISTS process_master (
-                id TEXT PRIMARY KEY,
-                name TEXT,
-                description TEXT
-            )
-        """)
-        conn_proc.commit()
-        conn_proc.close()
-
-        conn_comp = sqlite3.connect(data_path("component_setup.db"))
-        cursor_comp = conn_comp.cursor()
-        
-        # Check if drawing_value exists in the schema
-        try:
-            cursor_comp.execute("PRAGMA table_info(component_setup)")
-            columns = [info[1] for info in cursor_comp.fetchall()]
-            
-            if columns and "drawing_value" not in columns:
-                # Table exists but uses old schema. Migrate it.
-                cursor_comp.execute("""
-                    CREATE TABLE component_setup_new (
-                        airgauge_id TEXT,
-                        channel TEXT,
-                        drawing_value TEXT,
-                        properties TEXT,
-                        PRIMARY KEY(airgauge_id, channel, drawing_value)
-                    )
-                """)
-                cursor_comp.execute("SELECT airgauge_id, channel, properties FROM component_setup")
-                rows = cursor_comp.fetchall()
-                import json
-                for r in rows:
-                    try:
-                        props = json.loads(r[2])
-                        dv = props.get("drawing_value", "DEFAULT")
-                    except:
-                        dv = "DEFAULT"
-                    cursor_comp.execute(
-                        "INSERT INTO component_setup_new (airgauge_id, channel, drawing_value, properties) VALUES (?, ?, ?, ?)",
-                        (r[0], r[1], dv, r[2])
-                    )
-                cursor_comp.execute("DROP TABLE component_setup")
-                cursor_comp.execute("ALTER TABLE component_setup_new RENAME TO component_setup")
-            else:
-                # Create new schema if table doesn't exist
-                cursor_comp.execute("""
-                    CREATE TABLE IF NOT EXISTS component_setup (
-                        airgauge_id TEXT,
-                        channel TEXT,
-                        drawing_value TEXT,
-                        properties TEXT,
-                        PRIMARY KEY(airgauge_id, channel, drawing_value)
-                    )
-                """)
-        except Exception as e:
-            print("DB migration error:", e)
-        conn_comp.commit()
-        conn_comp.close()
-
-        conn_ag = sqlite3.connect(data_path("airgauge_master.db"))
-        conn_ag.cursor().execute("""
-            CREATE TABLE IF NOT EXISTS airgauges (
-                id TEXT PRIMARY KEY,
-                name TEXT,
-                description TEXT
-            )
-        """)
-        conn_ag.commit()
-        conn_ag.close()
-        
-        # Unify production_data.db creation here too
-        conn_prod = sqlite3.connect(data_path("production_data.db"))
-        conn_prod.cursor().execute('''
-            CREATE TABLE IF NOT EXISTS measurements (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                source TEXT,
-                date TEXT,
-                time TEXT,
-                reading TEXT,
-                offset TEXT,
-                status TEXT,
-                airgauge_id TEXT,
-                channel TEXT,
-                drawing TEXT,
-                user_id TEXT,
-                component_id TEXT,
-                item TEXT,
-                machine_id TEXT,
-                customer TEXT,
-                utl TEXT,
-                ltl TEXT,
-                upload_timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-            )
-        ''')
-        
-        # Add columns if they do not exist
-        try:
-            conn_prod.cursor().execute("SELECT utl, ltl FROM measurements LIMIT 1")
-        except sqlite3.OperationalError:
-            try:
-                conn_prod.cursor().execute("ALTER TABLE measurements ADD COLUMN utl TEXT")
-                conn_prod.cursor().execute("ALTER TABLE measurements ADD COLUMN ltl TEXT")
-            except Exception:
-                pass
-
-        conn_prod.commit()
-        conn_prod.close()
-                
-        # Migration: Check if admin_name column exists (for existing DBs)
-        try:
-            cursor.execute("SELECT admin_name FROM setup_info LIMIT 1")
-        except sqlite3.OperationalError:
-            # Column missing, add it
-            try:
-                cursor.execute("ALTER TABLE setup_info ADD COLUMN admin_name TEXT")
-            except:
-                pass # Already exists or other error
-                
-        conn.commit()
-        conn.close()
-        # Port existing tables from app_data.db to new separate DBs seamlessly
-        SetupDatabase._port_v1_tables_to_separate()
-        SetupDatabase._port_v1_airgauge_config()
-        
-        # Trigger one-time migration from JSON files to SQLite (for older JSON users)
-        SetupDatabase.migrate_json_to_sqlite()
-        SetupDatabase.migrate_airgauge_config_json()
-
-    @staticmethod
-    def _port_v1_airgauge_config():
-        """Safely transfers airgauge config from monolith app_data.db if it was there, 
-           or just ensures the new db is reachable."""
-        monolith_path = data_path(SetupDatabase.DB_FILE)
-        if not os.path.exists(monolith_path):
-            return
-        try:
-            old_conn = sqlite3.connect(monolith_path)
-            old_cursor = old_conn.cursor()
-            try:
-                old_cursor.execute("SELECT * FROM airgauge_master")
-                rows = old_cursor.fetchall()
-                if rows:
-                    conn = sqlite3.connect(data_path("airgauge_master.db"))
-                    conn.executemany("INSERT OR IGNORE INTO airgauge_master VALUES (?, ?)", rows)
-                    conn.commit()
-                    conn.close()
-                old_cursor.execute("DROP TABLE airgauge_master")
-                old_conn.commit()
-            except: pass
-            old_conn.close()
-        except: pass
-
-    @staticmethod
-    def _port_v1_tables_to_separate():
-        """Safely transfers data from monolithic app_data.db out to the independent DBs."""
-        monolith_path = data_path(SetupDatabase.DB_FILE)
-        if not os.path.exists(monolith_path):
-            return
-        try:
-            old_conn = sqlite3.connect(monolith_path)
-            old_cursor = old_conn.cursor()
-
-            # Employee Master
-            try:
-                old_cursor.execute("SELECT * FROM employee_master")
-                rows = old_cursor.fetchall()
-                if rows:
-                    conn = sqlite3.connect(data_path("employee_master.db"))
-                    conn.executemany("INSERT OR IGNORE INTO employee_master VALUES (?, ?, ?, ?)", rows)
-                    conn.commit()
-                    conn.close()
-                old_cursor.execute("DROP TABLE employee_master")
-            except: pass
-
-            # Machine Master
-            try:
-                old_cursor.execute("SELECT * FROM machine_master")
-                rows = old_cursor.fetchall()
-                if rows:
-                    conn = sqlite3.connect(data_path("machine_master.db"))
-                    conn.executemany("INSERT OR IGNORE INTO machine_master VALUES (?, ?, ?)", rows)
-                    conn.commit()
-                    conn.close()
-                old_cursor.execute("DROP TABLE machine_master")
-            except: pass
-
-            # Customers
-            try:
-                old_cursor.execute("SELECT * FROM customers")
-                rows = old_cursor.fetchall()
-                if rows:
-                    conn = sqlite3.connect(data_path("customers.db"))
-                    conn.executemany("INSERT OR IGNORE INTO customers VALUES (?, ?, ?, ?, ?)", rows)
-                    conn.commit()
-                    conn.close()
-                old_cursor.execute("DROP TABLE customers")
-            except: pass
-
-            # Items
-            try:
-                old_cursor.execute("SELECT * FROM items")
-                rows = old_cursor.fetchall()
-                if rows:
-                    conn = sqlite3.connect(data_path("items.db"))
-                    conn.executemany("INSERT OR IGNORE INTO items VALUES (?, ?, ?, ?)", rows)
-                    conn.commit()
-                    conn.close()
-                old_cursor.execute("DROP TABLE items")
-            except: pass
-
-            # Process
-            try:
-                old_cursor.execute("SELECT * FROM process_master")
-                rows = old_cursor.fetchall()
-                if rows:
-                    conn = sqlite3.connect(data_path("process_master.db"))
-                    conn.executemany("INSERT OR IGNORE INTO process_master VALUES (?, ?, ?)", rows)
-                    conn.commit()
-                    conn.close()
-                old_cursor.execute("DROP TABLE process_master")
-            except: pass
-
-            # Component Setup
-            try:
-                old_cursor.execute("SELECT * FROM component_setup")
-                rows = old_cursor.fetchall()
-                if rows:
-                    conn = sqlite3.connect(data_path("component_setup.db"))
-                    conn.executemany("INSERT OR IGNORE INTO component_setup VALUES (?, ?, ?)", rows)
-                    conn.commit()
-                    conn.close()
-                old_cursor.execute("DROP TABLE component_setup")
-            except: pass
-
-            old_conn.commit()
-            old_conn.close()
-        except Exception as e:
-            print("V1 Data Port Error:", e)
-
-    @staticmethod
-    def migrate_json_to_sqlite():
-        """One-time migration script to move existing data from .json files into the new separate DBs"""
-        
-        # --- 1. migrate operators.json (Employee Master) ---
-        if os.path.exists("operators.json"):
-            try:
-                conn = sqlite3.connect(data_path("employee_master.db"))
-                cursor = conn.cursor()
-                with open("operators.json", "r", encoding="utf-8") as f:
-                    ops = json.load(f)
-                for op in ops:
-                    cursor.execute("INSERT OR IGNORE INTO employee_master (id, name, description, phone) VALUES (?, ?, ?, ?)", 
-                                   (op.get('id',''), op.get('name',''), op.get('description',''), op.get('phone','')))
-                conn.commit()
-                conn.close()
-                os.rename("operators.json", "operators.json.bak")
-            except Exception as e: print("Error migrating operators:", e)
-
-        # --- 2. migrate machines.json (Machine Master) ---
-        if os.path.exists("machines.json"):
-            try:
-                conn = sqlite3.connect(data_path("machine_master.db"))
-                cursor = conn.cursor()
-                with open("machines.json", "r", encoding="utf-8") as f:
-                    macs = json.load(f)
-                for mac in macs:
-                    cursor.execute("INSERT OR IGNORE INTO machine_master (code, name, description) VALUES (?, ?, ?)", 
-                                   (mac.get('code',''), mac.get('name',''), mac.get('description','')))
-                conn.commit()
-                conn.close()
-                os.rename("machines.json", "machines.json.bak")
-            except Exception as e: print("Error migrating machines:", e)
-
-        # --- 3. migrate customers.json (Customer Master) ---
-        if os.path.exists("customers.json"):
-            try:
-                conn = sqlite3.connect(data_path("customers.db"))
-                cursor = conn.cursor()
-                with open("customers.json", "r", encoding="utf-8") as f:
-                    custs = json.load(f)
-                for c in custs:
-                    cursor.execute("INSERT OR IGNORE INTO customers (code, name, description, email, phone) VALUES (?, ?, ?, ?, ?)",
-                                   (c.get('code',''), c.get('name',''), c.get('description',''), c.get('email',''), c.get('phone','')))
-                conn.commit()
-                conn.close()
-                os.rename("customers.json", "customers.json.bak")
-            except Exception as e: print("Error migrating customers:", e)
-            
-        # --- 4. migrate items.json (Item Master) ---
-        if os.path.exists("items.json"):
-            try:
-                conn = sqlite3.connect(data_path("items.db"))
-                cursor = conn.cursor()
-                with open("items.json", "r", encoding="utf-8") as f:
-                    items = json.load(f)
-                for item in items:
-                    cursor.execute("INSERT OR IGNORE INTO items (code, drawing_no, name, revision_no) VALUES (?, ?, ?, ?)",
-                                   (item.get('code',''), item.get('drawing_no',''), item.get('name',''), item.get('revision_no','')))
-                conn.commit()
-                conn.close()
-                os.rename("items.json", "items.json.bak")
-            except Exception as e: print("Error migrating items:", e)
-            
-        # --- 5. migrate process.json (Process Master) ---
-        if os.path.exists("process.json"):
-            try:
-                conn = sqlite3.connect(data_path("process_master.db"))
-                cursor = conn.cursor()
-                with open("process.json", "r", encoding="utf-8") as f:
-                    procs = json.load(f)
-                for proc in procs:
-                    cursor.execute("INSERT OR IGNORE INTO process_master (id, name, description) VALUES (?, ?, ?)", 
-                                   (proc.get('code',''), proc.get('name',''), proc.get('desc','')))
-                conn.commit()
-                conn.close()
-                os.rename("process.json", "process.json.bak")
-            except Exception as e: print("Error migrating process:", e)
-            
-        # --- 6. migrate airgauge_component_config.json (Component Setup) ---
-        if os.path.exists("airgauge_component_config.json"):
-            try:
-                conn = sqlite3.connect(data_path("component_setup.db"))
-                cursor = conn.cursor()
-                with open("airgauge_component_config.json", "r", encoding="utf-8") as f:
-                    config = json.load(f)
-                # config format: {"1": {"CH1": {"item_code": "...", "lsl": "...", ...}, "CH2": {...}}, "2": {...}}
-                for ag_id, channels in config.items():
-                    if isinstance(channels, dict):
-                        for ch_id, props in channels.items():
-                            cursor.execute("INSERT OR IGNORE INTO component_setup (airgauge_id, channel, properties) VALUES (?, ?, ?)",
-                                           (ag_id, ch_id, json.dumps(props)))
-                conn.commit()
-                conn.close()
-                os.rename("airgauge_component_config.json", "airgauge_component_config.json.bak")
-            except Exception as e: print("Error migrating component setup:", e)
+        db.init_all_databases()
 
     @staticmethod
     def is_setup_complete():
-        if not os.path.exists(data_path(SetupDatabase.DB_FILE)):
-            return False
-        try:
-            conn = sqlite3.connect(data_path(SetupDatabase.DB_FILE))
-            cursor = conn.cursor()
-            # Ensure table exists (and migrate if needed by calling Init implicitly or just checking)
-            # Better to call init_db to ensure structure is correct before checking count
-            SetupDatabase.init_db() 
-            
-            cursor.execute("SELECT COUNT(*) FROM setup_info")
-            count = cursor.fetchone()[0]
-            conn.close()
-            return count > 0
-        except:
-            return False
+        return db.is_setup_complete()
 
     @staticmethod
     def save_setup_info(company_name, address, admin_password, admin_name):
-        SetupDatabase.init_db()
-        conn = sqlite3.connect(data_path(SetupDatabase.DB_FILE))
-        cursor = conn.cursor()
-        # Clear old info just in case
-        cursor.execute("DELETE FROM setup_info")
-        cursor.execute("INSERT INTO setup_info (company_name, address, admin_password, admin_name) VALUES (?, ?, ?, ?)",
-                       (company_name, address, admin_password, admin_name))
-        conn.commit()
-        conn.close()
+        db.save_setup_info(company_name, address, admin_password, admin_name)
 
     @staticmethod
     def get_admin_password():
-        if not SetupDatabase.is_setup_complete():
-            return "cherry@123" # Default fallback
-        try:
-            conn = sqlite3.connect(data_path(SetupDatabase.DB_FILE))
-            cursor = conn.cursor()
-            cursor.execute("SELECT admin_password FROM setup_info LIMIT 1")
-            row = cursor.fetchone()
-            conn.close()
-            if row and row[0]:
-                return row[0]
-        except:
-            pass
-        return "cherry@123"
+        return db.get_admin_password()
 
     @staticmethod
     def get_admin_name():
-        if not SetupDatabase.is_setup_complete():
-            return "admin" # Default fallback
-        try:
-            conn = sqlite3.connect(data_path(SetupDatabase.DB_FILE))
-            cursor = conn.cursor()
-            cursor.execute("SELECT admin_name FROM setup_info LIMIT 1")
-            row = cursor.fetchone()
-            conn.close()
-            if row and row[0]:
-                return row[0]
-        except:
-            pass
-        return "admin"
+        return db.get_admin_name()
 
     @staticmethod
     def get_company_name():
-        if not SetupDatabase.is_setup_complete():
-            return "Cherry Precision" # Default fallback
-        try:
-            conn = sqlite3.connect(data_path(SetupDatabase.DB_FILE))
-            cursor = conn.cursor()
-            cursor.execute("SELECT company_name FROM setup_info LIMIT 1")
-            row = cursor.fetchone()
-            conn.close()
-            if row and row[0]:
-                return row[0]
-        except:
-            pass
-        return "Cherry Precision"
-
-    @staticmethod
-    def migrate_airgauge_config_json():
-        """Migrate legacy airgauge_config.json to airgauge_master.db."""
-        if os.path.exists("airgauge_config.json"):
-            try:
-                with open("airgauge_config.json", "r") as f:
-                    data = json.load(f)
-                conn = sqlite3.connect(data_path("airgauge_master.db"))
-                cursor = conn.cursor()
-                for ip, ag_id in data.items():
-                    cursor.execute("INSERT OR IGNORE INTO airgauge_master (ip, airgauge_id) VALUES (?, ?)", (ip, str(ag_id)))
-                conn.commit()
-                conn.close()
-                os.rename("airgauge_config.json", "airgauge_config.json.bak")
-            except Exception as e:
-                print("AirGauge migration error:", e)
+        return db.get_company_name()
 
     @staticmethod
     def validate_cherry_credentials(cherry_id, cherry_password):
-        """Returns True if cherry_id and cherry_password match CHERRY_SERVICE_ACCOUNTS."""
-        if cherry_id == "cherryservice" and cherry_password == "cherry@service":
-            return True
-        expected = SetupDatabase.CHERRY_SERVICE_ACCOUNTS.get(cherry_id)
-        return expected is not None and expected == cherry_password
+        return db.validate_cherry_credentials(cherry_id, cherry_password)
 
     @staticmethod
     def get_cherry_use_count(cherry_id):
-        """Returns how many times this cherry_id has been used for password reset."""
-        if cherry_id == "cherryservice":
-            return 0
-        try:
-            SetupDatabase.init_db()
-            conn = sqlite3.connect(data_path(SetupDatabase.DB_FILE))
-            cursor = conn.cursor()
-            cursor.execute("SELECT use_count FROM cherry_service_usage WHERE cherry_id = ?", (cherry_id,))
-            row = cursor.fetchone()
-            conn.close()
-            return row[0] if row else 0
-        except:
-            return 0
+        return db.get_cherry_use_count(cherry_id)
 
     @staticmethod
     def increment_cherry_use(cherry_id):
-        """Increments the use count for the given cherry_id."""
-        if cherry_id == "cherryservice":
-            return
-        try:
-            SetupDatabase.init_db()
-            conn = sqlite3.connect(data_path(SetupDatabase.DB_FILE))
-            cursor = conn.cursor()
-            cursor.execute("""
-                INSERT INTO cherry_service_usage (cherry_id, use_count) VALUES (?, 1)
-                ON CONFLICT(cherry_id) DO UPDATE SET use_count = use_count + 1
-            """, (cherry_id,))
-            conn.commit()
-            conn.close()
-        except Exception as e:
-            print("Error incrementing cherry use:", e)
+        db.increment_cherry_use(cherry_id)
+
+    @staticmethod
+    def migrate_json_to_sqlite():
+        db._migrate_json_to_sqlite()
+
+    @staticmethod
+    def migrate_airgauge_config_json():
+        db._migrate_airgauge_config_json()
+
+
+
+
 
 class OrganizationSetupPage(ctk.CTkFrame):
     def __init__(self, parent, controller):
@@ -3678,33 +3141,7 @@ class CherryApp(ctk.CTk):
 
     def _load_comp_json(self):
         """Load component setup JSON from SQLite for tolerance lookups (3-level: ag->ch->dv)."""
-        try:
-            conn = sqlite3.connect(data_path("component_setup.db"))
-            cursor = conn.cursor()
-            comp_map = {}
-            try:
-                cursor.execute("SELECT airgauge_id, channel, drawing_value, properties FROM component_setup")
-                rows = cursor.fetchall()
-                for ag_id, ch, dv, props_str in rows:
-                    if ag_id not in comp_map: comp_map[ag_id] = {}
-                    if ch not in comp_map[ag_id]: comp_map[ag_id][ch] = {}
-                    try: comp_map[ag_id][ch][dv] = json.loads(props_str)
-                    except: comp_map[ag_id][ch][dv] = {}
-            except sqlite3.OperationalError:
-                cursor.execute("SELECT airgauge_id, channel, properties FROM component_setup")
-                rows = cursor.fetchall()
-                for ag_id, ch, props_str in rows:
-                    if ag_id not in comp_map: comp_map[ag_id] = {}
-                    if ch not in comp_map[ag_id]: comp_map[ag_id][ch] = {}
-                    try:
-                        p = json.loads(props_str)
-                        dv = p.get("drawing_value", "DEFAULT")
-                        comp_map[ag_id][ch][dv] = p
-                    except: pass
-            conn.close()
-            return comp_map
-        except Exception:
-            return {}
+        return db.load_component_map()
 
     def global_go_back(self, event=None):
         """Global handler for Backspace key."""
@@ -5156,16 +4593,7 @@ class CherryApp(ctk.CTk):
                 pass
 
     def reload_airgauge_ip_map(self):
-        self.airgauge_ip_map = {}
-        try:
-            conn = sqlite3.connect(data_path("airgauge_master.db"))
-            rows = conn.execute("SELECT ip, airgauge_id FROM airgauge_master").fetchall()
-            conn.close()
-            for r in rows:
-                if str(r[1]).strip().lower() != "synced":
-                    self.airgauge_ip_map[r[0]] = str(r[1])
-        except Exception:
-            pass
+        self.airgauge_ip_map = db.get_airgauge_ip_map_filtered()
 
     def _connect_failed(self, msg):
         self.status_label.configure(text=msg)
@@ -5412,13 +4840,7 @@ class CherryApp(ctk.CTk):
             ip = msg.split(":", 1)[1].strip()
             
             # Remove from local config
-            try:
-                conn = sqlite3.connect(data_path("airgauge_master.db"))
-                conn.execute("DELETE FROM airgauge_master WHERE ip=?", (ip.strip(),))
-                conn.commit()
-                conn.close()
-            except:
-                pass
+            db.delete_airgauge_ip(ip)
             
             if hasattr(self, "machine_setup_page") and self.machine_setup_page and self.machine_setup_page.winfo_exists():
                 self.machine_setup_page.refresh_table()
@@ -5912,41 +5334,21 @@ class MachineSetupPage(ctk.CTkFrame):
         self.id_entry.insert(0, str(ag_id))
 
     def _ensure_db(self):
-        """Create the airgauge_master table if it doesn't exist."""
-        db_path = data_path("airgauge_master.db")
-        conn = sqlite3.connect(db_path)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS airgauge_master (
-                ip TEXT PRIMARY KEY,
-                airgauge_id TEXT
-            )
-        """)
-        conn.commit()
-        conn.close()
-        return db_path
+        """Ensure airgauge_master table exists (delegated to DatabaseManager)."""
+        db._init_airgauge_db()
+        return data_path("airgauge_master.db")
 
     def load_json(self):
         try:
-            db_path = self._ensure_db()
-            conn = sqlite3.connect(db_path)
-            cursor = conn.cursor()
-            cursor.execute("SELECT ip, airgauge_id FROM airgauge_master")
-            rows = cursor.fetchall()
-            conn.close()
-            return {r[0]: r[1] for r in rows}
+            self._ensure_db()
+            return db.get_airgauge_ip_map()
         except Exception:
             return {}
 
     def save_json(self, data):
         try:
-            db_path = self._ensure_db()
-            conn = sqlite3.connect(db_path)
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM airgauge_master")
-            for ip, ag_id in data.items():
-                cursor.execute("INSERT INTO airgauge_master (ip, airgauge_id) VALUES (?, ?)", (ip, str(ag_id)))
-            conn.commit()
-            conn.close()
+            self._ensure_db()
+            db.save_airgauge_ip_map(data)
             try:
                 self.app.reload_airgauge_ip_map()
             except Exception: pass
@@ -5955,19 +5357,8 @@ class MachineSetupPage(ctk.CTkFrame):
 
     def add_discovered_ip(self, ip):
         """Called when a raw IP is received during Sync. Saves to DB and refreshes table."""
-        try:
-            ip = ip.strip()
-            if not ip:
-                return
-            db_path = self._ensure_db()          # always create table first
-            conn = sqlite3.connect(db_path)
-            exists = conn.execute("SELECT 1 FROM airgauge_master WHERE ip=?", (ip,)).fetchone()
-            if not exists:
-                conn.execute("INSERT INTO airgauge_master (ip, airgauge_id) VALUES (?, ?)", (ip, "Synced"))
-                conn.commit()
-            conn.close()
-        except Exception as e:
-            print("add_discovered_ip error:", e)
+        self._ensure_db()
+        db.add_discovered_ip(ip)
 
         # Always reschedule a refresh (cancel old one first so it doesn't fire early)
         if hasattr(self, "_refresh_job"):
@@ -7231,46 +6622,11 @@ class ComponentSetupPage(ctk.CTkFrame):
     # ---------------- JSON LOAD / SAVE for COMPONENTS -----------
     # ------------------------------------------------------------
     def load_json(self):
-        try:
-            conn = sqlite3.connect(data_path("component_setup.db"))
-            cursor = conn.cursor()
-            comp_map = {}
-            try:
-                cursor.execute("SELECT airgauge_id, channel, drawing_value, properties FROM component_setup")
-                rows = cursor.fetchall()
-                for ag_id, ch, dv, props_str in rows:
-                    if ag_id not in comp_map: comp_map[ag_id] = {}
-                    if ch not in comp_map[ag_id]: comp_map[ag_id][ch] = {}
-                    try: comp_map[ag_id][ch][dv] = json.loads(props_str)
-                    except: comp_map[ag_id][ch][dv] = {}
-            except sqlite3.OperationalError:
-                cursor.execute("SELECT airgauge_id, channel, properties FROM component_setup")
-                rows = cursor.fetchall()
-                for ag_id, ch, props_str in rows:
-                    if ag_id not in comp_map: comp_map[ag_id] = {}
-                    if ch not in comp_map[ag_id]: comp_map[ag_id][ch] = {}
-                    try: 
-                        p = json.loads(props_str)
-                        dv = p.get("drawing_value", "DEFAULT")
-                        comp_map[ag_id][ch][dv] = p
-                    except: pass
-            conn.close()
-            return comp_map
-        except Exception:
-            return {}
+        return db.load_component_map()
 
     def save_json(self):
         try:
-            conn = sqlite3.connect(data_path("component_setup.db"))
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM component_setup")
-            for ag_id, ch_data in self.comp_map.items():
-                for ch, dv_data in ch_data.items():
-                    for dv, props in dv_data.items():
-                        cursor.execute("INSERT INTO component_setup (airgauge_id, channel, drawing_value, properties) VALUES (?, ?, ?, ?)",
-                                       (ag_id, ch, dv, json.dumps(props)))
-            conn.commit()
-            conn.close()
+            db.save_component_map(self.comp_map)
         except Exception as e:
             messagebox.showerror("Save Failed", f"Could not save component setup: {e}")
 
@@ -7279,15 +6635,7 @@ class ComponentSetupPage(ctk.CTkFrame):
     # ------------------------------------------------------------
     def _load_items_master(self):
         """Read items from DB (Item Master). Returns list of dicts."""
-        try:
-            conn = sqlite3.connect(data_path("items.db"))
-            cursor = conn.cursor()
-            cursor.execute("SELECT code, drawing_no, name, revision_no FROM items")
-            rows = cursor.fetchall()
-            conn.close()
-            return [{"code": r[0], "drawing": r[1] or "", "name": r[2] or "", "revision": r[3] or ""} for r in rows]
-        except Exception:
-            return []
+        return db.get_all_items()
 
     def _build_display_list(self, items):
         """Return list of 'Name (Code)' strings for dropdown."""
@@ -7355,15 +6703,7 @@ class ComponentSetupPage(ctk.CTkFrame):
     # ---------------- CUSTOMER MASTER HELPERS -------------------
     # ------------------------------------------------------------
     def _load_customers_master(self):
-        try:
-            conn = sqlite3.connect(data_path("customers.db"))
-            cursor = conn.cursor()
-            cursor.execute("SELECT code, name, description, email, phone FROM customers")
-            rows = cursor.fetchall()
-            conn.close()
-            return [{"code": r[0], "name": r[1] or "", "description": r[2] or "", "email": r[3] or "", "phone": r[4] or ""} for r in rows]
-        except Exception:
-            return []
+        return db.get_all_customers()
 
     def _build_customer_display_list(self, customers):
         out = []
@@ -7494,6 +6834,13 @@ class ComponentSetupPage(ctk.CTkFrame):
             messagebox.showerror(
                 "Invalid Input",
                 "Drawing value, Low tolerance, and High tolerance must be valid numbers."
+            )
+            return
+
+        if float(high) <= float(low):
+            messagebox.showerror(
+                "Invalid Tolerance",
+                "High tolerance must be greater than Low tolerance."
             )
             return
 
@@ -7694,9 +7041,8 @@ class ComponentSetupPage(ctk.CTkFrame):
     def refresh_airgauge_ids(self):
         """Just refresh the AirGauge dropdown values (useful after ItemMaster updates)."""
         try:
-            conn = sqlite3.connect(data_path("airgauge_master.db"))
-            ids = [str(r[0]) for r in conn.execute("SELECT airgauge_id FROM airgauge_master").fetchall()]
-            conn.close()
+            ip_map = db.get_airgauge_ip_map()
+            ids = list(set(str(v) for v in ip_map.values()))
             if not ids:
                 ids = [f"AG{i}" for i in range(1, 11)]
             self.id_dropdown.configure(values=ids)
@@ -7974,12 +7320,7 @@ class MachineMasterPage(ctk.CTkFrame):
 
     def load_machine_data(self):
         try:
-            conn = sqlite3.connect(data_path("machine_master.db"))
-            cursor = conn.cursor()
-            cursor.execute("SELECT code, name, description FROM machine_master")
-            rows = cursor.fetchall()
-            conn.close()
-            self.machines = [{"code": r[0], "name": r[1], "desc": r[2] or ""} for r in rows]
+            self.machines = db.get_all_machines()
         except Exception as e:
             messagebox.showerror("Load Failed", f"Could not load data from DB: {e}")
             self.machines = []
@@ -8518,12 +7859,7 @@ class MachineMasterPage(ctk.CTkFrame):
                 return
 
             try:
-                conn = sqlite3.connect(data_path("machine_master.db"))
-                cursor = conn.cursor()
-                cursor.execute("INSERT INTO machine_master (code, name, description) VALUES (?, ?, ?)",
-                               (code, name, desc))
-                conn.commit()
-                conn.close()
+                db.add_machine(code, name, desc)
             except Exception as e:
                 messagebox.showerror("DB Error", f"Failed to add machine: {e}")
                 return
@@ -8554,12 +7890,7 @@ class MachineMasterPage(ctk.CTkFrame):
             old_code = old_m.get("code")
 
             try:
-                conn = sqlite3.connect(data_path("machine_master.db"))
-                cursor = conn.cursor()
-                cursor.execute("UPDATE machine_master SET code=?, name=?, description=? WHERE code=?",
-                               (code, name, desc, old_code))
-                conn.commit()
-                conn.close()
+                db.update_machine(code, name, desc, old_code)
             except Exception as e:
                 messagebox.showerror("DB Error", f"Failed to update machine: {e}")
                 return
@@ -8599,11 +7930,7 @@ class MachineMasterPage(ctk.CTkFrame):
             return
 
         try:
-            conn = sqlite3.connect(data_path("machine_master.db"))
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM machine_master WHERE code=?", (rec.get('code'),))
-            conn.commit()
-            conn.close()
+            db.delete_machine(rec.get('code'))
         except Exception as e:
             messagebox.showerror("DB Error", f"Failed to delete machine: {e}")
             return
@@ -8676,12 +8003,7 @@ class MachineMasterPage(ctk.CTkFrame):
 
                 old_code = self.machines[index].get("code")
                 try:
-                    conn = sqlite3.connect(data_path("machine_master.db"))
-                    cursor = conn.cursor()
-                    cursor.execute("UPDATE machine_master SET code=?, name=?, description=? WHERE code=?",
-                                   (code, name, desc, old_code))
-                    conn.commit()
-                    conn.close()
+                    db.update_machine(code, name, desc, old_code)
                 except Exception as e:
                     messagebox.showerror("DB Error", f"Failed to update machine: {e}")
                     return
@@ -8691,12 +8013,7 @@ class MachineMasterPage(ctk.CTkFrame):
                     messagebox.showwarning("Validation", "Code already exists.")
                     return
                 try:
-                    conn = sqlite3.connect(data_path("machine_master.db"))
-                    cursor = conn.cursor()
-                    cursor.execute("INSERT INTO machine_master (code, name, description) VALUES (?, ?, ?)",
-                                   (code, name, desc))
-                    conn.commit()
-                    conn.close()
+                    db.add_machine(code, name, desc)
                 except Exception as e:
                     messagebox.showerror("DB Error", f"Failed to add machine: {e}")
                     return
@@ -8891,15 +8208,7 @@ class ItemMasterPage(ctk.CTkFrame):
 
     def load_item_data(self):
         try:
-            conn = sqlite3.connect(data_path("items.db"))
-            cursor = conn.cursor()
-            cursor.execute("SELECT code, drawing_no, name, revision_no FROM items")
-            rows = cursor.fetchall()
-            conn.close()
-            self.items = [
-                {"code": r[0], "drawing": r[1] or "", "name": r[2] or "", "revision": r[3] or ""}
-                for r in rows
-            ]
+            self.items = db.get_all_items()
         except Exception as e:
             messagebox.showerror("Load Error", f"Failed to load items from DB: {e}")
             self.items = []
@@ -9439,12 +8748,7 @@ class ItemMasterPage(ctk.CTkFrame):
                 messagebox.showwarning("Validation", "Item Code already exists.")
                 return
             try:
-                conn = sqlite3.connect(data_path("items.db"))
-                cursor = conn.cursor()
-                cursor.execute("INSERT INTO items (code, drawing_no, name, revision_no) VALUES (?, ?, ?, ?)",
-                               (code, drawing, name, revision))
-                conn.commit()
-                conn.close()
+                db.add_item(code, drawing, name, revision)
             except Exception as e:
                 messagebox.showerror("DB Error", f"Failed to add item: {e}")
                 return
@@ -9472,12 +8776,7 @@ class ItemMasterPage(ctk.CTkFrame):
             idx = self.edit_index
             old_code = self.items[idx].get("code")
             try:
-                conn = sqlite3.connect(data_path("items.db"))
-                cursor = conn.cursor()
-                cursor.execute("UPDATE items SET code=?, drawing_no=?, name=?, revision_no=? WHERE code=?",
-                               (code, drawing, name, revision, old_code))
-                conn.commit()
-                conn.close()
+                db.update_item(code, drawing, name, revision, old_code)
             except Exception as e:
                 messagebox.showerror("Update Error", f"Failed to update entry: {e}")
                 return
@@ -9525,11 +8824,7 @@ class ItemMasterPage(ctk.CTkFrame):
         if not messagebox.askyesno("Confirm Delete", f"Delete item '{rec.get('name','')}' (Code: {rec.get('code','')})?"):
             return
         try:
-            conn = sqlite3.connect(data_path("items.db"))
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM items WHERE code=?", (rec.get('code'),))
-            conn.commit()
-            conn.close()
+            db.delete_item(rec.get('code'))
             
             self.load_item_data()
             self.refresh_table()
@@ -9676,15 +8971,8 @@ class ProcessMasterPage(ctk.CTkFrame):
 
     def load_process_data(self):
         try:
-            conn = sqlite3.connect(data_path("process_master.db"))
-            cursor = conn.cursor()
-            cursor.execute("SELECT id, name, description FROM process_master")
-            rows = cursor.fetchall()
-            conn.close()
-            self.processes = [
-                {"code": r[0], "name": r[1] or "", "desc": r[2] or ""}
-                for r in rows
-            ]
+            raw = db.get_all_processes()
+            self.processes = [{"code": p["id"], "name": p["name"], "desc": p["description"]} for p in raw]
         except Exception as e:
             messagebox.showerror("Load Error", f"Failed to load processes from DB: {e}")
             self.processes = []
@@ -10222,12 +9510,7 @@ class ProcessMasterPage(ctk.CTkFrame):
                 return
 
             try:
-                conn = sqlite3.connect(data_path("process_master.db"))
-                cursor = conn.cursor()
-                cursor.execute("INSERT INTO process_master (id, name, description) VALUES (?, ?, ?)",
-                               (code, name, desc))
-                conn.commit()
-                conn.close()
+                db.add_process(code, name, desc)
             except Exception as e:
                 messagebox.showerror("DB Error", f"Failed to add process: {e}")
                 return
@@ -10259,12 +9542,7 @@ class ProcessMasterPage(ctk.CTkFrame):
             idx = self.edit_index
             old_code = self.processes[idx].get("code")
             try:
-                conn = sqlite3.connect(data_path("process_master.db"))
-                cursor = conn.cursor()
-                cursor.execute("UPDATE process_master SET id=?, name=?, description=? WHERE id=?",
-                               (code, name, desc, old_code))
-                conn.commit()
-                conn.close()
+                db.update_process(code, name, desc, old_code)
             except Exception as e:
                 messagebox.showerror("Update Error", f"Failed to update entry: {e}")
                 return
@@ -10305,11 +9583,7 @@ class ProcessMasterPage(ctk.CTkFrame):
             return
 
         try:
-            conn = sqlite3.connect(data_path("process_master.db"))
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM process_master WHERE id=?", (rec.get('code'),))
-            conn.commit()
-            conn.close()
+            db.delete_process(rec.get('code'))
 
             self.load_process_data()
             self.refresh_table()
@@ -10381,12 +9655,7 @@ class ProcessMasterPage(ctk.CTkFrame):
                     return
                 old_code = self.processes[index].get("code")
                 try:
-                    conn = sqlite3.connect(data_path("process_master.db"))
-                    cursor = conn.cursor()
-                    cursor.execute("UPDATE process_master SET id=?, name=?, description=? WHERE id=?",
-                                   (code, name, desc, old_code))
-                    conn.commit()
-                    conn.close()
+                    db.update_process(code, name, desc, old_code)
                 except Exception as e:
                     messagebox.showerror("Update Error", f"Failed to update process: {e}")
                     return
@@ -10395,12 +9664,7 @@ class ProcessMasterPage(ctk.CTkFrame):
                     messagebox.showwarning("Validation", "Code exists already.")
                     return
                 try:
-                    conn = sqlite3.connect(data_path("process_master.db"))
-                    cursor = conn.cursor()
-                    cursor.execute("INSERT INTO process_master (id, name, description) VALUES (?, ?, ?)",
-                                   (code, name, desc))
-                    conn.commit()
-                    conn.close()
+                    db.add_process(code, name, desc)
                 except Exception as e:
                     messagebox.showerror("DB Error", f"Failed to add process: {e}")
                     return
@@ -10603,17 +9867,9 @@ class OperatorManagerPage(ctk.CTkFrame):
 
     def _load_operators(self):
         try:
-            conn = sqlite3.connect(data_path("employee_master.db"))
-            cursor = conn.cursor()
-            cursor.execute("SELECT id, name, description, phone FROM employee_master WHERE id NOT IN ('999', '000', '335', 999, 0, 335)")
-            rows = cursor.fetchall()
-            conn.close()
             self.operators = [
                 {"id": "999", "name": "Guest", "description": "Default Guest User", "phone": ""}
-            ] + [
-                {"id": r[0], "name": r[1], "description": r[2] or "", "phone": r[3] or ""}
-                for r in rows
-            ]
+            ] + db.get_all_employees(exclude_reserved=True)
         except Exception as e:
             messagebox.showerror("Load Error", f"Failed to load operators from DB: {e}")
             self.operators = [{"id": "999", "name": "Guest", "description": "Default Guest User", "phone": ""}]
@@ -11175,12 +10431,7 @@ class OperatorManagerPage(ctk.CTkFrame):
                 messagebox.showwarning("Validation", "Operator ID already exists.")
                 return
             try:
-                conn = sqlite3.connect(data_path("employee_master.db"))
-                cursor = conn.cursor()
-                cursor.execute("INSERT INTO employee_master (id, name, description, phone) VALUES (?, ?, ?, ?)",
-                               (oid, name, desc, phone))
-                conn.commit()
-                conn.close()
+                db.add_employee(oid, name, desc, phone)
             except Exception as e:
                 messagebox.showerror("DB Error", f"Failed to add operator: {e}")
                 return
@@ -11199,12 +10450,7 @@ class OperatorManagerPage(ctk.CTkFrame):
                 return
                 
             try:
-                conn = sqlite3.connect(data_path("employee_master.db"))
-                cursor = conn.cursor()
-                cursor.execute("UPDATE employee_master SET id=?, name=?, description=?, phone=? WHERE id=?",
-                               (oid, name, desc, phone, old_id))
-                conn.commit()
-                conn.close()
+                db.update_employee(oid, name, desc, phone, old_id)
             except Exception as e:
                 messagebox.showerror("Update Error", f"Failed to update DB entry: {e}")
                 return
@@ -11255,11 +10501,7 @@ class OperatorManagerPage(ctk.CTkFrame):
         if not messagebox.askyesno("Confirm Delete", f"Delete operator {op.get('id')} - {op.get('name')} ?"):
             return
         try:
-            conn = sqlite3.connect(data_path("employee_master.db"))
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM employee_master WHERE id=?", (op.get('id'),))
-            conn.commit()
-            conn.close()
+            db.delete_employee(op.get('id'))
             
             self._load_operators()
             self.refresh_table()
@@ -11357,15 +10599,7 @@ class CustomerMasterPage(ctk.CTkFrame):
 
     def _load_customers(self):
         try:
-            conn = sqlite3.connect(data_path("customers.db"))
-            cursor = conn.cursor()
-            cursor.execute("SELECT code, name, description, email, phone FROM customers")
-            rows = cursor.fetchall()
-            conn.close()
-            self.customers = [
-                {"code": r[0], "name": r[1], "description": r[2] or "", "email": r[3] or "", "phone": r[4] or ""}
-                for r in rows
-            ]
+            self.customers = db.get_all_customers()
         except Exception as e:
             messagebox.showerror("Load Error", f"Failed to load customers from DB: {e}")
             self.customers = []
@@ -11958,12 +11192,7 @@ class CustomerMasterPage(ctk.CTkFrame):
                 messagebox.showwarning("Validation", "Code already exists.")
                 return
             try:
-                conn = sqlite3.connect(data_path("customers.db"))
-                cursor = conn.cursor()
-                cursor.execute("INSERT INTO customers (code, name, description, email, phone) VALUES (?, ?, ?, ?, ?)",
-                               (code, name, desc, email, phone))
-                conn.commit()
-                conn.close()
+                db.add_customer(code, name, desc, email, phone)
             except Exception as e:
                 messagebox.showerror("DB Error", f"Failed to add customer: {e}")
                 return
@@ -11990,12 +11219,7 @@ class CustomerMasterPage(ctk.CTkFrame):
             idx = self.edit_index
             old_code = self.customers[idx].get("code")
             try:
-                conn = sqlite3.connect(data_path("customers.db"))
-                cursor = conn.cursor()
-                cursor.execute("UPDATE customers SET code=?, name=?, description=?, email=?, phone=? WHERE code=?",
-                               (code, name, desc, email, phone, old_code))
-                conn.commit()
-                conn.close()
+                db.update_customer(code, name, desc, email, phone, old_code)
             except Exception as e:
                 messagebox.showerror("Update Error", f"Failed to update entry: {e}")
                 return
@@ -12030,11 +11254,7 @@ class CustomerMasterPage(ctk.CTkFrame):
         if not messagebox.askyesno("Confirm Delete", f"Delete customer '{rec.get('name','')}' (Code: {rec.get('code','')})?"):
             return
         try:
-            conn = sqlite3.connect(data_path("customers.db"))
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM customers WHERE code=?", (rec.get('code'),))
-            conn.commit()
-            conn.close()
+            db.delete_customer(rec.get('code'))
             
             self._load_customers()
             self.refresh_table()
@@ -12270,12 +11490,8 @@ class RunChatPage(ctk.CTkFrame):
     # ------------------------------------------------------
     def load_operator_map(self):
         try:
-            conn = sqlite3.connect(data_path("employee_master.db"))
-            cursor = conn.cursor()
-            cursor.execute("SELECT id, name FROM employee_master")
-            rows = cursor.fetchall()
-            conn.close()
-            self.operator_map = {str(r[0]): str(r[1]) for r in rows}
+            employees = db.get_all_employees(exclude_reserved=False)
+            self.operator_map = {str(e["id"]): str(e["name"]) for e in employees}
         except Exception:
             self.operator_map = {}
 
@@ -13135,9 +12351,8 @@ class RunChatPage(ctk.CTkFrame):
         
         # Fetch IDs from DB
         try:
-            conn = sqlite3.connect(data_path("airgauge_master.db"))
-            ids = [str(r[0]) for r in conn.execute("SELECT airgauge_id FROM airgauge_master").fetchall()]
-            conn.close()
+            ip_map = db.get_airgauge_ip_map()
+            ids = list(set(str(v) for v in ip_map.values()))
         except:
             ids = []
 
@@ -13222,36 +12437,7 @@ class RunChatPage(ctk.CTkFrame):
     # Support Utilities
     # ------------------------------------------------------
     def load_component_specs(self):
-        try:
-            conn = sqlite3.connect(data_path("component_setup.db"))
-            cursor = conn.cursor()
-            comp_map = {}
-            try:
-                cursor.execute("SELECT airgauge_id, channel, drawing_value, properties FROM component_setup")
-                rows = cursor.fetchall()
-                for ag_id, ch, dv, props_str in rows:
-                    if ag_id not in comp_map: comp_map[ag_id] = {}
-                    if ch not in comp_map[ag_id]: comp_map[ag_id][ch] = {}
-                    try: comp_map[ag_id][ch][dv] = json.loads(props_str)
-                    except: comp_map[ag_id][ch][dv] = {}
-            except sqlite3.OperationalError:
-                # Fallback for old schema
-                cursor.execute("SELECT airgauge_id, channel, properties FROM component_setup")
-                rows = cursor.fetchall()
-                for ag_id, ch, props_str in rows:
-                    if ag_id not in comp_map: comp_map[ag_id] = {}
-                    if ch not in comp_map[ag_id]: comp_map[ag_id][ch] = {}
-                    try:
-                        props = json.loads(props_str)
-                        dv = props.get("drawing_value", "DEFAULT")
-                        comp_map[ag_id][ch][dv] = props
-                    except:
-                        pass
-            conn.close()
-            return comp_map
-        except Exception as e:
-            print("load_component_specs error:", e)
-            return {}
+        return db.load_component_map()
 
     def load_runchat_state(self):
         try:
@@ -13269,9 +12455,8 @@ class RunChatPage(ctk.CTkFrame):
 
             # Get latest IDs from airgauge_master.db
             try:
-                conn = sqlite3.connect(data_path("airgauge_master.db"))
-                ids = [str(r[0]) for r in conn.execute("SELECT airgauge_id FROM airgauge_master").fetchall()]
-                conn.close()
+                ip_map = db.get_airgauge_ip_map()
+                ids = list(set(str(v) for v in ip_map.values()))
             except:
                 ids = []
 
@@ -13592,35 +12777,23 @@ class UsbDataPage(ctk.CTkFrame):
         self.build_ui()
 
     def _load_json_map(self, filename, key_field, val_field):
-        table = None
-        if "operators" in filename: table = "employee_master"
-        elif "machines" in filename: table = "machine_master"
-        if table:
+        if "operators" in filename:
             try:
-                conn = sqlite3.connect(data_path("employee_master.db"))
-                cursor = conn.cursor()
-                k = "id" if table == "employee_master" else "code"
-                cursor.execute(f"SELECT {k}, name FROM {table}")
-                rows = cursor.fetchall()
-                conn.close()
-                return {str(r[0]): str(r[1]) for r in rows}
+                employees = db.get_all_employees(exclude_reserved=False)
+                return {str(e["id"]): str(e["name"]) for e in employees}
+            except Exception: pass
+        elif "machines" in filename:
+            try:
+                machines = db.get_all_machines()
+                return {str(m["code"]): str(m["name"]) for m in machines}
             except Exception: pass
         return {}
 
     def _load_json_list(self, filename):
-        table = None
-        if "customers" in filename: table = "customers"
-        elif "items" in filename: table = "items"
-        if table:
-            try:
-                conn = sqlite3.connect(data_path(f"{table}.db"))
-                conn.row_factory = sqlite3.Row
-                cursor = conn.cursor()
-                cursor.execute(f"SELECT * FROM {table}")
-                rows = cursor.fetchall()
-                conn.close()
-                return [dict(r) for r in rows]
-            except Exception: pass
+        if "customers" in filename:
+            return db.get_all_customers()
+        elif "items" in filename:
+            return db.get_all_items()
         return []
 
     def build_ui(self):
@@ -14109,59 +13282,12 @@ class UsbDataPage(ctk.CTkFrame):
             return
 
         try:
-            import sqlite3
-            conn = sqlite3.connect(data_path("production_data.db"))
-            cursor = conn.cursor()
-            
-            # Create table if it doesn't exist
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS measurements (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    source TEXT,
-                    date TEXT,
-                    time TEXT,
-                    reading TEXT,
-                    offset TEXT,
-                    status TEXT,
-                    airgauge_id TEXT,
-                    channel TEXT,
-                    drawing TEXT,
-                    user_id TEXT,
-                    component_id TEXT,
-                    item TEXT,
-                    machine_id TEXT,
-                    customer TEXT,
-                    utl TEXT,
-                    ltl TEXT,
-                    upload_timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-                )
-            ''')
-            
-            # Add columns if they do not exist
-            try:
-                cursor.execute("SELECT utl, ltl FROM measurements LIMIT 1")
-            except sqlite3.OperationalError:
-                try:
-                    cursor.execute("ALTER TABLE measurements ADD COLUMN utl TEXT")
-                    cursor.execute("ALTER TABLE measurements ADD COLUMN ltl TEXT")
-                except Exception:
-                    pass
-            
-            insert_stmt = '''
-                INSERT INTO measurements (
-                    source, date, time, reading, offset, status, airgauge_id, channel, 
-                    drawing, user_id, component_id, item, machine_id, customer, utl, ltl
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            '''
-            
             # Extract just the values array from (values, status) tuples for UN-SAVED rows
             data_to_insert = [
-                ["USB"] + self.loaded_usb_rows[idx][0] for idx in unsaved_indices
+                tuple(["USB"] + self.loaded_usb_rows[idx][0]) for idx in unsaved_indices
             ]
             
-            cursor.executemany(insert_stmt, data_to_insert)
-            conn.commit()
-            conn.close()
+            db.insert_measurements_batch(data_to_insert)
             
             self.saved_usb_indices.update(unsaved_indices)
             self.save_btn.configure(state="disabled")
@@ -14689,33 +13815,7 @@ class LiveDataPage(ctk.CTkFrame):
 
     def load_component_json(self):
         """Load component setup from SQLite (3-level: ag->ch->dv->props)."""
-        try:
-            conn = sqlite3.connect(data_path("component_setup.db"))
-            cursor = conn.cursor()
-            comp_map = {}
-            try:
-                cursor.execute("SELECT airgauge_id, channel, drawing_value, properties FROM component_setup")
-                rows = cursor.fetchall()
-                for ag_id, ch, dv, props_str in rows:
-                    if ag_id not in comp_map: comp_map[ag_id] = {}
-                    if ch not in comp_map[ag_id]: comp_map[ag_id][ch] = {}
-                    try: comp_map[ag_id][ch][dv] = json.loads(props_str)
-                    except: comp_map[ag_id][ch][dv] = {}
-            except sqlite3.OperationalError:
-                cursor.execute("SELECT airgauge_id, channel, properties FROM component_setup")
-                rows = cursor.fetchall()
-                for ag_id, ch, props_str in rows:
-                    if ag_id not in comp_map: comp_map[ag_id] = {}
-                    if ch not in comp_map[ag_id]: comp_map[ag_id][ch] = {}
-                    try:
-                        p = json.loads(props_str)
-                        dv = p.get("drawing_value", "DEFAULT")
-                        comp_map[ag_id][ch][dv] = p
-                    except: pass
-            conn.close()
-            return comp_map
-        except Exception:
-            return {}
+        return db.load_component_map()
 
     def _get_comp_data(self, airgauge_id, ch, drawing_val=None, comp_json_dict=None):
         """Robust helper to find component properties from 3-level JSON (ag->ch->dv->props).
@@ -15372,25 +14472,10 @@ class LiveDataPage(ctk.CTkFrame):
             try:
                 parts = d_raw.split("/")
                 d_norm = f"{parts[0]}/{parts[1]}/20{parts[2]}" if (len(parts) == 3 and len(parts[2]) == 2) else d_raw
-                conn = sqlite3.connect(data_path("production_data.db"))
-                cursor = conn.cursor()
                 s_prefix = s_val[:4].upper() if len(s_val) >= 4 else s_val.upper()
                 parts_t = t_str.split(":")
                 t_like = f"%{parts_t[1]}:{parts_t[2]}" if len(parts_t) == 3 else t_str
-                cursor.execute("""
-                    UPDATE measurements SET reading=?, status=?
-                    WHERE id = (
-                        SELECT id FROM measurements
-                        WHERE (date = ? OR date = ?)
-                          AND time LIKE ?
-                          AND (reading = ? OR reading LIKE ?)
-                          AND UPPER(status) LIKE ?
-                        LIMIT 1
-                    )
-                """, (formatted_val, new_status, d_raw, d_norm, t_like, old_r_val, f"{old_r_val}%", 
-f"%{s_prefix}%"))
-                conn.commit()
-                conn.close()
+                db.update_measurement_reading(formatted_val, new_status, d_raw, d_norm, t_like, old_r_val, s_prefix)
             except Exception as e:
                 print("Error updating database:", e)
                 
@@ -15528,7 +14613,6 @@ f"%{s_prefix}%"))
 
     def delete_selected_data(self):
         from tkinter import messagebox
-        import sqlite3
         indices = self._get_selected_indices()
         if not indices:
             messagebox.showwarning("No Selection", "Please select at least one row to delete.")
@@ -15603,23 +14687,9 @@ f"%{s_prefix}%"))
 
         # 4) Remove EXACTLY ONE corresponding record per deleted item from production database
         try:
-            conn = sqlite3.connect(data_path("production_data.db"))
-            cursor = conn.cursor()
             for d_raw, d_norm, t_str, r_val, s_val, ag_val, ch_val in delete_keys:
                 s_prefix = s_val[:4].upper() if len(s_val) >= 4 else s_val.upper()
-                cursor.execute("""
-                    DELETE FROM measurements 
-                    WHERE id = (
-                        SELECT id FROM measurements
-                        WHERE (date = ? OR date = ?)
-                          AND time = ?
-                          AND (reading = ? OR reading LIKE ?)
-                          AND UPPER(status) LIKE ?
-                        LIMIT 1
-                    )
-                """, (d_raw, d_norm, t_str, r_val, f"{r_val}%", f"%{s_prefix}%"))
-            conn.commit()
-            conn.close()
+                db.delete_measurement_surgical(d_raw, d_norm, t_str, r_val, s_prefix)
             print("✅ Production database cleaned surgically.")
         except Exception as e:
             print("Error clearing from production database:", e)
@@ -15668,17 +14738,6 @@ f"%{s_prefix}%"))
         """Background thread: persist live data rows to production_data.db.
         Uses a persistent connection + WAL mode for maximum write throughput.
         """
-        import sqlite3 as _sqlite3
-        db_path = data_path("production_data.db")
-        CREATE_SQL = '''
-            CREATE TABLE IF NOT EXISTS measurements (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                source TEXT, date TEXT, time TEXT, reading TEXT, offset TEXT,
-                status TEXT, airgauge_id TEXT, channel TEXT, drawing TEXT,
-                user_id TEXT, component_id TEXT, item TEXT, machine_id TEXT,
-                customer TEXT, utl TEXT, ltl TEXT,
-                upload_timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-            )'''
         INSERT_SQL = '''
             INSERT INTO measurements (
                 source, date, time, reading, offset, status, airgauge_id, channel,
@@ -15722,21 +14781,7 @@ f"%{s_prefix}%"))
                 # --- Open/reuse persistent connection ---
                 if conn is None:
                     try:
-                        conn = _sqlite3.connect(db_path, timeout=10, check_same_thread=False)
-                        conn.execute("PRAGMA journal_mode=WAL")  # WAL = much faster writes
-                        conn.execute("PRAGMA synchronous=NORMAL")  # safe but faster than FULL
-                        conn.execute(CREATE_SQL)
-                        conn.commit()
-                        # Add tolerance columns if missing (migration guard)
-                        try:
-                            conn.execute("SELECT utl, ltl FROM measurements LIMIT 1")
-                        except _sqlite3.OperationalError:
-                            try:
-                                conn.execute("ALTER TABLE measurements ADD COLUMN utl TEXT")
-                                conn.execute("ALTER TABLE measurements ADD COLUMN ltl TEXT")
-                                conn.commit()
-                            except Exception:
-                                pass
+                        conn = db.create_production_connection_for_writer()
                     except Exception as e:
                         print("DB connect error:", e)
                         conn = None
@@ -16359,54 +15404,19 @@ class ReportPage(ctk.CTkFrame):
     # Utilities to load config files
     # ─────────────────────────────────────────────────────────────────────────
     def _load_filter_data_files(self):
-        try:
-            conn1 = sqlite3.connect(data_path("items.db"))
-            conn1.row_factory = sqlite3.Row
-            c1 = conn1.cursor()
-            c1.execute("SELECT code, name FROM items")
-            self.items_list = [dict(r) for r in c1.fetchall()]
-            conn1.close()
-        except Exception: self.items_list = []
-
-        try:
-            conn2 = sqlite3.connect(data_path("employee_master.db"))
-            conn2.row_factory = sqlite3.Row
-            c2 = conn2.cursor()
-            c2.execute("SELECT id, name, description, phone FROM employee_master")
-            self.operators_list = [dict(r) for r in c2.fetchall()]
-            conn2.close()
-        except Exception: self.operators_list = []
-
-        try:
-            conn3 = sqlite3.connect(data_path("machine_master.db"))
-            conn3.row_factory = sqlite3.Row
-            c3 = conn3.cursor()
-            c3.execute("SELECT code, name, description FROM machine_master")
-            self.machines_list = [dict(r) for r in c3.fetchall()]
-            conn3.close()
-        except Exception: self.machines_list = []
+        self.items_list = db.get_items_code_name()
+        self.operators_list = db.get_employees_for_filter()
+        self.machines_list = db.get_machines_for_filter()
 
     def _load_airgauge_ids(self):
-        try:
-            conn = sqlite3.connect(data_path("component_setup.db"))
-            cursor = conn.cursor()
-            cursor.execute("SELECT DISTINCT airgauge_id FROM component_setup")
-            ids = [f"AG{r[0]}" for r in cursor.fetchall()]
-            conn.close()
-            return ["All"] + sorted(list(set(ids)))
-        except Exception:
-            return ["All"]
+        return db.get_distinct_airgauge_ids()
 
     def _load_channels_for_airgauge(self, airgauge_id):
         out = []
         if airgauge_id in ("", "All"):
             return ["CH1"]
         try:
-            conn = sqlite3.connect(data_path("component_setup.db"))
-            cursor = conn.cursor()
-            cursor.execute("SELECT DISTINCT channel FROM component_setup WHERE airgauge_id=?", (str(airgauge_id).strip(),))
-            out = [str(r[0]).strip() for r in cursor.fetchall()]
-            conn.close()
+            out = db.get_channels_for_airgauge(airgauge_id)
         except Exception:
             pass
         seen = set()
@@ -17957,25 +16967,20 @@ class ReportPage(ctk.CTkFrame):
 
             # Also include AirGauge/Channel combos defined in component_setup.db
             try:
-                import sqlite3 as _sql
-                cs_conn = _sql.connect(data_path("component_setup.db"))
-                cs_cursor = cs_conn.cursor()
-                cs_cursor.execute("SELECT airgauge_id, channel FROM component_setup")
-                for cs_row in cs_cursor.fetchall():
-                    cs_ag = str(cs_row[0]).strip()
-                    cs_ch = str(cs_row[1]).strip()
-                    cs_ag_clean = cs_ag.upper().replace("AG", "").replace("-", "").strip()
-                    cs_ch_clean = cs_ch.upper().replace("CH", "").replace("-", "").strip()
-                    try:
-                        cs_ag_fmt = f"AG-{int(cs_ag_clean):02d}"
-                    except ValueError:
-                        cs_ag_fmt = f"AG-{cs_ag_clean}"
-                    try:
-                        cs_ch_fmt = f"CH-{int(cs_ch_clean):02d}"
-                    except ValueError:
-                        cs_ch_fmt = f"CH-{cs_ch_clean}"
-                    airgauges.add(f"{cs_ag_fmt} ({cs_ch_fmt})")
-                cs_conn.close()
+                comp_map = db.load_component_map()
+                for cs_ag, ch_data in comp_map.items():
+                    for cs_ch in ch_data.keys():
+                        cs_ag_clean = str(cs_ag).upper().replace("AG", "").replace("-", "").strip()
+                        cs_ch_clean = str(cs_ch).upper().replace("CH", "").replace("-", "").strip()
+                        try:
+                            cs_ag_fmt = f"AG-{int(cs_ag_clean):02d}"
+                        except ValueError:
+                            cs_ag_fmt = f"AG-{cs_ag_clean}"
+                        try:
+                            cs_ch_fmt = f"CH-{int(cs_ch_clean):02d}"
+                        except ValueError:
+                            cs_ch_fmt = f"CH-{cs_ch_clean}"
+                        airgauges.add(f"{cs_ag_fmt} ({cs_ch_fmt})")
             except Exception:
                 pass
 
@@ -18004,26 +17009,7 @@ class ReportPage(ctk.CTkFrame):
         ops = self.operators_list
         machs = self.machines_list
         try:
-            import sqlite3
-            conn = sqlite3.connect(data_path("production_data.db"))
-            cursor = conn.cursor()
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS measurements (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    source TEXT, date TEXT, time TEXT, reading TEXT,
-                    offset TEXT, status TEXT, airgauge_id TEXT, channel TEXT,
-                    drawing TEXT, user_id TEXT, component_id TEXT, item TEXT,
-                    machine_id TEXT, customer TEXT,
-                    upload_timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-                )
-            ''')
-            cursor.execute(
-                "SELECT id, source, date, time, reading, offset, status, airgauge_id, "
-                "channel, drawing, user_id, component_id, item, machine_id, customer, utl, ltl "
-                "FROM measurements ORDER BY id DESC"
-            )
-            rows = cursor.fetchall()
-            conn.close()
+            rows = db.get_all_measurements()
 
             for file_idx, row_record in enumerate(rows):
                 db_id = row_record[0]
@@ -18402,11 +17388,7 @@ class ReportPage(ctk.CTkFrame):
             if not db_ids_to_delete:
                 messagebox.showerror("Error", "Could not find corresponding database records to delete.")
                 return
-            import sqlite3
-            conn = sqlite3.connect(data_path("production_data.db"))
-            cursor = conn.cursor()
-            cursor.executemany("DELETE FROM measurements WHERE id = ?", [(tid,) for tid in db_ids_to_delete])
-            conn.commit(); conn.close()
+            db.delete_measurements_by_ids(db_ids_to_delete)
             if hasattr(self, "refresh_table_data"):
                 self.refresh_table_data()
             messagebox.showinfo("Deleted", f"Successfully deleted {count} record(s).")
@@ -18506,11 +17488,7 @@ class ReportPage(ctk.CTkFrame):
         if target_db_id is None:
             raise Exception("Target line not found in memory map.")
         try:
-            import sqlite3
-            conn = sqlite3.connect(data_path("production_data.db"))
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM measurements WHERE id = ?", (target_db_id,))
-            conn.commit(); conn.close()
+            db.delete_measurement_by_id(target_db_id)
         except Exception as e:
             raise Exception(f"Database deletion failed: {e}")
 
@@ -20972,19 +19950,7 @@ class AnalysisPage(ctk.CTkFrame):
             else:
                 # Last resort: load directly from DB
                 try:
-                    conn = sqlite3.connect(data_path("component_setup.db"))
-                    cursor = conn.cursor()
-                    cursor.execute("SELECT airgauge_id, channel, properties FROM component_setup")
-                    rows = cursor.fetchall()
-                    conn.close()
-                    comp_data = {}
-                    for ag_id, ch_db, props_str in rows:
-                        if ag_id not in comp_data:
-                            comp_data[ag_id] = {}
-                        try:
-                            comp_data[ag_id][ch_db] = json.loads(props_str)
-                        except:
-                            comp_data[ag_id][ch_db] = {}
+                    comp_data = db.load_component_map()
                 except Exception:
                     return "–", "–"
 
