@@ -1120,7 +1120,14 @@ class LicenseVerificationPage(ctk.CTkFrame):
 
     def get_hwid(self):
         try:
-            hwid = subprocess.check_output("wmic csproduct get uuid", shell=True).decode().split('\n')[1].strip()
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 0
+            hwid = subprocess.check_output(
+                ["powershell", "-NoProfile", "-Command",
+                 "(Get-CimInstance -ClassName Win32_ComputerSystemProduct).UUID"],
+                startupinfo=si, timeout=5
+            ).decode().strip()
             if hwid:
                 return hwid
         except Exception:
@@ -3574,12 +3581,28 @@ class CherryApp(ctk.CTk):
             pass
 
     # ─────────────────────────────────────────────────────────────────
+    #  ZERO-BLINK PAGE SWAP HELPERS
+    # ─────────────────────────────────────────────────────────────────
+    def _smooth_swap(self, new_widget):
+        """Pack new_widget FIRST, then forget all other children.
+        This guarantees there is never an empty frame visible (zero-blink)."""
+        # 1. Pack the new widget immediately (it appears on top of the old ones)
+        new_widget.pack(fill="both", expand=True)
+        # 2. Now safely remove everything else
+        for child in self.content_frame.winfo_children():
+            if child is not new_widget:
+                try:
+                    child.pack_forget()
+                except Exception:
+                    pass
+
+    # ─────────────────────────────────────────────────────────────────
     #  PAGE-SWITCH OVERLAY  –  prevents the white-flash between pages
     # ─────────────────────────────────────────────────────────────────
     def _switch_page_with_overlay(self, load_fn, delay_ms=50, manual_dismiss=False,
                                     page_attr=None):
         # ── 1. Smart Cache Bypass ────────────────────────────────────
-        # If the page already exists, load it instantly with zero delay
+        # If the page already exists, swap instantly with zero blink
         if page_attr is not None:
             existing = getattr(self, page_attr, None)
             if existing is not None and hasattr(existing, "winfo_exists"):
@@ -3591,14 +3614,16 @@ class CherryApp(ctk.CTk):
                     pass
 
         # ── 2. Smooth Transition Overlay ───────────────────
-        # Create an overlay as a child of the app, placed inside the content_frame's area.
+        # Only shown for FIRST-TIME page creation (which takes time)
         overlay = ctk.CTkFrame(self, fg_color="#F5F7FA", corner_radius=0)
         overlay.place(in_=self.content_frame, relwidth=1, relheight=1, relx=0, rely=0)
+        overlay.lift()
         
         lbl = ctk.CTkLabel(overlay, text="Loading...", font=("Segoe UI", 24, "bold"), text_color="#94a3b8")
         lbl.place(relx=0.5, rely=0.5, anchor="center")
         
-        self.update_idletasks()
+        # Force overlay to render before page construction begins
+        overlay.update_idletasks()
         
         def _do_load():
             try:
@@ -3606,23 +3631,23 @@ class CherryApp(ctk.CTk):
             except Exception as e:
                 print("Page load error:", e)
             finally:
+                # Let the new page settle under the overlay
+                try:
+                    self.content_frame.update_idletasks()
+                except Exception:
+                    pass
+
                 def _dismiss():
-                    def _animate(step=1):
-                        if not overlay.winfo_exists(): return
-                        if step > 12:
+                    try:
+                        if overlay.winfo_exists():
                             overlay.destroy()
-                            return
-                        # Ease out cubic interpolation for smooth slide
-                        t = step / 12.0
-                        p = 1 - (1 - t)**3
-                        overlay.place(rely=p) # Slide down
-                        self.after(12, lambda: _animate(step + 1))
-                    _animate()
+                    except Exception:
+                        pass
 
                 if manual_dismiss:
                     self._dismiss_overlay_callback = _dismiss
                 else:
-                    self.after(20, _dismiss)
+                    self.after(40, _dismiss)
                     
         self.after(delay_ms, _do_load)
 
@@ -3712,7 +3737,7 @@ class CherryApp(ctk.CTk):
         # small token to schedule final update
         self._resize_after_id = None
         # choose debounce delay in ms (120–200 is a good compromise)
-        self._resize_debounce_ms = 140
+        self._resize_debounce_ms = 200
 
         def _on_configure(event):
             # cancel previous schedule
@@ -3752,10 +3777,8 @@ class CherryApp(ctk.CTk):
                 except Exception:
                     pass
 
-                # If you have a content_frame where pages are placed, update it
+                # If you have a content_frame where pages are placed
                 if hasattr(self, "content_frame"):
-                    # update layout once
-                    self.content_frame.update_idletasks()
                     
                     # --- DYNAMIC BACKGROUND RESIZE ---
                     try:
@@ -3808,13 +3831,11 @@ class CherryApp(ctk.CTk):
                                        page_attr="operator_page")
 
     def _do_load_operator_list(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
         if hasattr(self, "operator_page") and getattr(self, "operator_page", None) and self.operator_page.winfo_exists():
-            self.operator_page.pack(fill="both", expand=True)
+            pass
         else:
             self.operator_page = OperatorManagerPage(self.content_frame, self)
-            self.operator_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.operator_page)
         self.status_label.configure(text="Operator Manager loaded ✅")
 
     def load_customer_master(self):
@@ -3823,13 +3844,9 @@ class CherryApp(ctk.CTk):
                                        page_attr="customer_page")
 
     def _do_load_customer_master(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
-        if hasattr(self, "customer_page") and self.customer_page.winfo_exists():
-            self.customer_page.pack(fill="both", expand=True)
-        else:
+        if not (hasattr(self, "customer_page") and self.customer_page.winfo_exists()):
             self.customer_page = CustomerMasterPage(self.content_frame, self)
-            self.customer_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.customer_page)
         try:
             self.status_label.configure(text="Customer Master loaded ✅")
         except Exception:
@@ -4190,13 +4207,9 @@ class CherryApp(ctk.CTk):
                                        page_attr="settings_page")
 
     def _do_load_settings_page(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
-        if hasattr(self, "settings_page") and self.settings_page.winfo_exists():
-            self.settings_page.pack(fill="both", expand=True)
-        else:
+        if not (hasattr(self, "settings_page") and self.settings_page.winfo_exists()):
             self.settings_page = SettingsPage(self.content_frame, self)
-            self.settings_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.settings_page)
         self.status_label.configure(text="Settings Page opened ✅")
 
     def load_process_master(self):
@@ -4205,13 +4218,9 @@ class CherryApp(ctk.CTk):
                                        page_attr="process_page")
 
     def _do_load_process_master(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
-        if hasattr(self, "process_page") and self.process_page.winfo_exists():
-            self.process_page.pack(fill="both", expand=True)
-        else:
+        if not (hasattr(self, "process_page") and self.process_page.winfo_exists()):
             self.process_page = ProcessMasterPage(self.content_frame, self)
-            self.process_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.process_page)
         try:
             self.status_label.configure(text="Process Master loaded ✅")
         except Exception:
@@ -4223,13 +4232,9 @@ class CherryApp(ctk.CTk):
                                        page_attr="item_page")
 
     def _do_load_item_master(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
-        if hasattr(self, "item_page") and self.item_page.winfo_exists():
-            self.item_page.pack(fill="both", expand=True)
-        else:
+        if not (hasattr(self, "item_page") and self.item_page.winfo_exists()):
             self.item_page = ItemMasterPage(self.content_frame, self)
-            self.item_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.item_page)
         try:
             self.status_label.configure(text="Item Master loaded ✅")
         except Exception:
@@ -4246,13 +4251,9 @@ class CherryApp(ctk.CTk):
                                        page_attr="machine_page")
 
     def _do_load_machine_master(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
-        if hasattr(self, "machine_page") and self.machine_page.winfo_exists():
-            self.machine_page.pack(fill="both", expand=True)
-        else:
+        if not (hasattr(self, "machine_page") and self.machine_page.winfo_exists()):
             self.machine_page = MachineMasterPage(self.content_frame, self)
-            self.machine_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.machine_page)
         try:
             self.status_label.configure(text="Machine Master loaded ✅")
         except Exception:
@@ -4263,28 +4264,22 @@ class CherryApp(ctk.CTk):
         self._switch_page_with_overlay(self._do_load_machine_setup)
 
     def _do_load_machine_setup(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
         self.machine_setup_page = MachineSetupPage(self.content_frame, self)
-        self.machine_setup_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.machine_setup_page)
 
     def load_component_setup(self):
         self._switch_page_with_overlay(self._do_load_component_setup)
 
     def _do_load_component_setup(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
         self.component_page = ComponentSetupPage(self.content_frame, self)
-        self.component_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.component_page)
 
     def load_shift_time_setup(self):
         self._switch_page_with_overlay(self._do_load_shift_time_setup)
 
     def _do_load_shift_time_setup(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
         self.shift_time_page = ShiftTimePage(self.content_frame, self)
-        self.shift_time_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.shift_time_page)
        
     def load_home(self):
         """Show the Home page (welcome image). Default page after login."""
@@ -4292,18 +4287,14 @@ class CherryApp(ctk.CTk):
                                        page_attr="home_page")
 
     def _do_load_home(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
         if hasattr(self, "runchat_page") and hasattr(self.runchat_page, "on_hide"):
             try:
                 self.runchat_page.on_hide()
             except Exception:
                 pass
-        if hasattr(self, "home_page") and self.home_page.winfo_exists():
-            self.home_page.pack(fill="both", expand=True)
-        else:
+        if not (hasattr(self, "home_page") and self.home_page.winfo_exists()):
             self.home_page = HomePage(self.content_frame, self)
-            self.home_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.home_page)
         self.active_page = "Home"
 
     def load_run_chat(self):
@@ -4312,21 +4303,17 @@ class CherryApp(ctk.CTk):
                                        page_attr="runchat_page")
 
     def _do_load_run_chat(self):
-        # 1️⃣ Hide current visible pages
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
-        # 2️⃣ Pause LiveData updates
+        # 1️⃣ Pause LiveData updates
         if hasattr(self, "live_data_page") and hasattr(self.live_data_page, "on_hide"):
             try:
                 self.live_data_page.on_hide()
             except Exception:
                 pass
-        # 3️⃣ Reuse if exists; else create
-        if hasattr(self, "runchat_page") and self.runchat_page and self.runchat_page.winfo_exists():
-            self.runchat_page.pack(fill="both", expand=True)
-        else:
+        # 2️⃣ Reuse if exists; else create
+        if not (hasattr(self, "runchat_page") and self.runchat_page and self.runchat_page.winfo_exists()):
             self.runchat_page = RunChatPage(self.content_frame, self)
-            self.runchat_page.pack(fill="both", expand=True)
+        # 3️⃣ Zero-blink swap
+        self._smooth_swap(self.runchat_page)
         # 4️⃣ Activate RunChat and subscribe to data
         if hasattr(self.runchat_page, "on_show"):
             self.runchat_page.on_show()
@@ -4343,18 +4330,14 @@ class CherryApp(ctk.CTk):
                                        page_attr="live_data_page")
 
     def _do_load_live_data(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
         if hasattr(self, "runchat_page") and hasattr(self.runchat_page, "on_hide"):
             try:
                 self.runchat_page.on_hide()
             except Exception:
                 pass
-        if hasattr(self, "live_data_page") and self.live_data_page.winfo_exists():
-            self.live_data_page.pack(fill="both", expand=True)
-        else:
+        if not (hasattr(self, "live_data_page") and self.live_data_page.winfo_exists()):
             self.live_data_page = LiveDataPage(self.content_frame, self)
-            self.live_data_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.live_data_page)
         self.active_page = "LiveData"
 
     def load_usb_data(self):
@@ -4363,18 +4346,14 @@ class CherryApp(ctk.CTk):
                                        page_attr="usb_data_page")
 
     def _do_load_usb_data(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
         if hasattr(self, "runchat_page") and hasattr(self.runchat_page, "on_hide"):
             try:
                 self.runchat_page.on_hide()
             except Exception:
                 pass
-        if hasattr(self, "usb_data_page") and self.usb_data_page.winfo_exists():
-            self.usb_data_page.pack(fill="both", expand=True)
-        else:
+        if not (hasattr(self, "usb_data_page") and self.usb_data_page.winfo_exists()):
             self.usb_data_page = UsbDataPage(self.content_frame, self)
-            self.usb_data_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.usb_data_page)
         self.active_page = "UsbData"
 
     def load_report_page(self):
@@ -4383,15 +4362,9 @@ class CherryApp(ctk.CTk):
                                        page_attr="report_page")
 
     def _do_load_report_page(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
-        if hasattr(self, "report_page") and self.report_page.winfo_exists():
-            self.report_page.pack(fill="both", expand=True)
-            # Removed the aggressive auto-refresh here to prevent UI lag.
-            # Users can manually click "Refresh Sort" if new data arrived.
-        else:
+        if not (hasattr(self, "report_page") and self.report_page.winfo_exists()):
             self.report_page = ReportPage(self.content_frame, self)
-            self.report_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.report_page)
         self.active_page = "Report"
         if hasattr(self, "report_page") and hasattr(self.report_page, "trigger_table_resize"):
             self.report_page.after(50, self.report_page.trigger_table_resize)
@@ -4404,18 +4377,14 @@ class CherryApp(ctk.CTk):
                                        page_attr="logout_page")
 
     def _do_load_logout(self):
-        for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
         if hasattr(self, "runchat_page") and hasattr(self.runchat_page, "on_hide"):
             try:
                 self.runchat_page.on_hide()
             except Exception:
                 pass
-        if hasattr(self, "logout_page") and self.logout_page.winfo_exists():
-            self.logout_page.pack(fill="both", expand=True)
-        else:
+        if not (hasattr(self, "logout_page") and self.logout_page.winfo_exists()):
             self.logout_page = LogoutPage(self.content_frame, self)
-            self.logout_page.pack(fill="both", expand=True)
+        self._smooth_swap(self.logout_page)
         self.active_page = "Logout"
 
 
@@ -4767,7 +4736,7 @@ class CherryApp(ctk.CTk):
             try:
                 pil_img = Image.open(resource_path(img_name)).convert("RGBA")
                 inactive_img = pil_img.copy()
-                data = inactive_img.getdata()
+                data = list(inactive_img.getdata())
                 new_data = []
                 for item in data:
                     if item[3] > 0:
@@ -4777,7 +4746,7 @@ class CherryApp(ctk.CTk):
                 inactive_img.putdata(new_data)
                 
                 active_img = pil_img.copy()
-                data = active_img.getdata()
+                data = list(active_img.getdata())
                 new_data = []
                 for item in data:
                     if item[3] > 0:
@@ -6947,10 +6916,11 @@ class ComponentSetupPage(ctk.CTkFrame):
 
         def add_entry(parent, key, label_txt):
             make_label(parent, label_txt)
-            self.entry_vars[key] = ctk.StringVar()
+            var = ctk.StringVar()
+            self.entry_vars[key] = var
             e = ctk.CTkEntry(
                 parent,
-                textvariable=self.entry_vars[key],
+                textvariable=var,
                 height=32,
                 corner_radius=12,
                 border_width=1,
@@ -6959,6 +6929,40 @@ class ComponentSetupPage(ctk.CTkFrame):
                 text_color="#1e293b",
                 font=("Segoe UI", 12)
             )
+
+            def on_write(*args):
+                raw = var.get()
+                if not raw:
+                    return
+                
+                # Restrict to valid characters only (no aggressive auto-formatting while typing)
+                filtered = ''.join(c for c in raw if c.isdigit() or c in '.-')
+                if filtered.count('.') > 1:
+                    parts = filtered.split('.')
+                    filtered = parts[0] + '.' + ''.join(parts[1:])
+                
+                if raw != filtered:
+                    var.set(filtered)
+                        
+            var.trace_add("write", on_write)
+
+            def format_on_focusout(event):
+                val = var.get()
+                if not val:
+                    return
+                try:
+                    # If user typed numbers without a dot (e.g. '0250080'), insert it at the 4th position
+                    if '.' not in val and len(val) >= 4:
+                        val = val[:3] + '.' + val[3:]
+                        
+                    f_val = float(val)
+                    formatted = f"{f_val:08.4f}"
+                    var.set(formatted)
+                except ValueError:
+                    pass
+
+            e.bind("<FocusOut>", format_on_focusout)
+
             e.pack(fill="x")
             self.entries.append(e)
             return e
@@ -7703,6 +7707,12 @@ class ComponentSetupPage(ctk.CTkFrame):
         """Show all saved component configurations including Item Name (only)."""
         data = []
         i = 1
+        
+        def fmt(v):
+            if not v: return ""
+            try: return f"{float(v):08.4f}"
+            except Exception: return str(v)
+            
         for ag_id, ch_data in self.comp_map.items():
             for ch, dv_data in ch_data.items():
                 for dv, vals in dv_data.items():
@@ -7714,9 +7724,9 @@ class ComponentSetupPage(ctk.CTkFrame):
                         ch,
                         item_name,
                         vals.get("type", "Shaft"),
-                        vals.get("drawing_value", dv),
-                        vals.get("low_tolerance", ""),
-                        vals.get("high_tolerance", ""),
+                        fmt(vals.get("drawing_value", dv)),
+                        fmt(vals.get("low_tolerance", "")),
+                        fmt(vals.get("high_tolerance", "")),
                         customer_name
                     ])
                     i += 1
@@ -8495,6 +8505,10 @@ class MachineMasterPage(ctk.CTkFrame):
 
         if not name:
             messagebox.showwarning("Validation", "Name is required.")
+            return
+            
+        if not (code.isdigit() and len(code) == 2):
+            messagebox.showwarning("Validation", "Invalid Machine Code. Machine Code must be exactly a 2-digit number.")
             return
 
         if getattr(self, "edit_index", None) is None:
@@ -11145,6 +11159,10 @@ class OperatorManagerPage(ctk.CTkFrame):
 
         if not oid or not name:
             messagebox.showwarning("Validation", "Operator ID and Name are required.")
+            return
+
+        if not (oid.isdigit() and len(oid) == 3):
+            messagebox.showwarning("Validation", "Invalid Operator ID. Operator ID must be exactly a 3-digit number.")
             return
 
         if str(oid) in ["000", "0", "335", "999"]:
