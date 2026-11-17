@@ -17,6 +17,10 @@
       ".read": true,
       ".write": true
     },
+    "cherry_spc_config": {
+      ".read": true,
+      ".write": "newData.exists()"
+    },
     "cherry_spc_auth": {
       ".read": true,
       "organization": {
