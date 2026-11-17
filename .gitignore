@@ -1,0 +1,22 @@
+# Gradle & Android Studio
+.gradle/
+build/
+**/build/
+.idea/
+*.iml
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.spec
+
+# Test artifacts & logs
+scratch/
+*.log
+*.bak
+

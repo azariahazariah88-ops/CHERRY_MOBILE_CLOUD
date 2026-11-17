@@ -3842,6 +3842,9 @@ class CherryApp(ctk.CTk):
             widget.pack_forget()
         self.component_page = ComponentSetupPage(self.content_frame, self)
         self.component_page.pack(fill="both", expand=True)
+        # Always refresh AirGauge IDs when the page opens so newly
+        # added IDs (from AirGauge Setup) are immediately visible.
+        self.component_page.refresh_airgauge_ids()
        
     def load_home(self):
         """Show the Home page (welcome image). Default page after login."""
@@ -5324,6 +5327,9 @@ class MachineSetupPage(ctk.CTkFrame):
         self.save_json(data)
         self.refresh_table()
 
+        # Propagate the new ID to Component Setup and RunChat immediately
+        self.app.refresh_id_dependent_pages()
+
         # Also send to ESP32 master if connected
         if getattr(self.app, "serial_conn", None):
             cmd = f"ADD_IP {mac}\n"
@@ -6600,16 +6606,23 @@ class ComponentSetupPage(ctk.CTkFrame):
             messagebox.showerror("Error", f"Failed to delete: {e}")
 
     def refresh_airgauge_ids(self):
-        """Just refresh the AirGauge dropdown values (useful after ItemMaster updates)."""
+        """Reload AirGauge IDs from the DB using an absolute path so it works
+        on every machine regardless of working directory or EXE packaging."""
         try:
-            conn = sqlite3.connect("airgauge_master.db")
-            ids = [str(r[0]) for r in conn.execute("SELECT airgauge_id FROM airgauge_master").fetchall()]
+            db_path = resource_path("airgauge_master.db")
+            conn = sqlite3.connect(db_path)
+            ids = [str(r[0]) for r in conn.execute(
+                "SELECT airgauge_id FROM airgauge_master").fetchall()]
             conn.close()
+            # Deduplicate and sort, keep non-empty values
+            ids = sorted(set(i for i in ids if i and i.strip()))
             if not ids:
                 ids = [f"AG{i}" for i in range(1, 11)]
             self.id_dropdown.configure(values=ids)
-        except Exception:
-            pass
+            if ids:
+                self.id_dropdown.set(ids[0])
+        except Exception as e:
+            print("refresh_airgauge_ids error:", e)
 
     def refresh_table(self, highlight=None):
         """Show all saved component configurations including Item Name (only)."""

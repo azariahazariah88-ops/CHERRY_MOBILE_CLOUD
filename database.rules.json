@@ -1,0 +1,38 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "measurements": {
+      ".read": true,
+      ".indexOn": ["timestamp", "date", "airgauge_id"],
+      "$recordId": {
+        ".write": "newData.exists()"
+      }
+    },
+    "latest_reading": {
+      ".read": true,
+      ".write": "newData.exists()"
+    },
+    "live_alert": {
+      ".read": true,
+      ".write": true
+    },
+    "cherry_spc_auth": {
+      ".read": true,
+      "organization": {
+        ".write": "newData.exists()"
+      },
+      "accounts": {
+        "$accountKey": {
+          ".write": "newData.exists()"
+        }
+      },
+      "user_access": {
+        "$mobileKey": {
+          ".write": true
+        }
+      }
+    }
+  }
+}
+
