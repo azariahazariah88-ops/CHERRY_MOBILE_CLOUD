@@ -13,6 +13,7 @@ REM Try both common install locations
 SET INNO_SETUP="%LOCALAPPDATA%\Programs\Inno Setup 6\iscc.exe"
 IF NOT EXIST %INNO_SETUP% SET INNO_SETUP="C:\Program Files (x86)\Inno Setup 6\iscc.exe"
 IF NOT EXIST %INNO_SETUP% SET INNO_SETUP="C:\Program Files\Inno Setup 6\iscc.exe"
+IF NOT EXIST %INNO_SETUP% SET INNO_SETUP="%LOCALAPPDATA%\Programs\Antigravity IDE\resources\app\node_modules\innosetup\bin\ISCC.exe"
 
 echo.
 echo  =========================================

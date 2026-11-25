@@ -9,3 +9,6 @@ Output/
 Reports/
 *.spec
 .env
+scratch/
+*.bak
+*.recovered_bak

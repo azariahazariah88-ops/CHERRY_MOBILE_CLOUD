@@ -659,7 +659,8 @@ def parse_packet(packet):
             except: airgauge_id = 0
 
         channel_no = int(data[17:19])
-        offset_value = int(data[19:21])
+        # Indices 19, 20, 21 represent the full 3-character offset value (e.g. "+00", "-03", "+15")
+        offset_value = data[19:22].strip() if len(data) >= 22 else "0"
 
         # --- drawing value ---
         draw = data[22:29]
@@ -13417,7 +13418,8 @@ class UsbDataPage(ctk.CTkFrame):
                         seconds = line[5:7]
                         time_str = f"{hours}:{minutes}:{seconds}"
 
-                        offset_value = "0"
+                        # Offset (Indices 19, 20, 21 e.g. "+00", "-03", "+15")
+                        offset_value = line[19:22].strip() if len(line) >= 22 else "0"
                         
                         # DWG DIA
                         draw_raw = line[22:29]
@@ -17570,7 +17572,7 @@ class ReportPage(ctk.CTkFrame):
             valid_utls = [v for v in utl_vals if v and str(v).strip() not in ("", "0", "0.0", "000.0000", "00.0000", "000.000")]
             row_ltl = valid_ltls[0] if valid_ltls and len(set(valid_ltls)) == 1 else ""
             row_utl = valid_utls[0] if valid_utls and len(set(valid_utls)) == 1 else ""
-            if len(readings) < 50:
+            if len(readings) < 5:
                 self._show_no_readings_alert(count=len(readings))
                 return
             self.app._switch_page_with_overlay(
@@ -17607,7 +17609,7 @@ class ReportPage(ctk.CTkFrame):
             if count == 0:
                 msg = "No valid numerical readings found in current view."
             else:
-                msg = f"Minimum 50 data points required for analysis. Only found {count}."
+                msg = f"Minimum 5 data points required for analysis. Only found {count}."
                 
             ctk.CTkLabel(bg, text=msg, font=("Segoe UI", 12, "bold"), text_color="#1e293b").pack(pady=5)
             ctk.CTkButton(bg, text="OK", width=90,
@@ -18757,7 +18759,7 @@ class AnalysisPage(ctk.CTkFrame):
                 blank_data[i] = blank_data[i][:len(self.calc_columns)]
             self.calc_table.set_sheet_data(blank_data)
             if hasattr(self, "status_label"):
-                self.status_label.configure(text="No complete 10-value rows found.")
+                self.status_label.configure(text=f"No complete {n}-value rows found.")
         except: pass
 
     def _lock_main_table_widths(self):

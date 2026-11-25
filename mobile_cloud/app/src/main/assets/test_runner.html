@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<div id="results">Running...</div>
+<script>
+  window.addEventListener('DOMContentLoaded', function() {
+    var log = [];
+    try {
+      var iframe = document.createElement('iframe');
+      iframe.src = 'index.html';
+      iframe.style.width = '400px';
+      iframe.style.height = '700px';
+      document.body.appendChild(iframe);
+
+      iframe.onload = function() {
+        var win = iframe.contentWindow;
+        var doc = iframe.contentDocument;
+
+        log.push('Iframe loaded');
+        // Record data for yesterday: 05/10/26 (AG-02, CH-01)
+        win.recordDataPoint('AG-02', 'CH-01', '25.0010', '25.0000', 0, 'ACCEPTED', 'CNC-01', 'PART-1', '10:00:00', '05/10/26', 'OP-A', 'REC-1');
+
+        // Record data for today: 06/10/26 (AG-01 CH-01 Accept, AG-01 CH-02 Rework, AG-03 CH-01 Reject)
+        win.recordDataPoint('AG-01', 'CH-01', '25.0002', '25.0000', 0, 'ACCEPTED', 'CNC-02', 'PART-2', '11:00:00', '06/10/26', 'OP-B', 'REC-2');
+        win.recordDataPoint('AG-01', 'CH-02', '25.0018', '25.0000', 0, 'REWORK',   'CNC-02', 'PART-3', '11:01:00', '06/10/26', 'OP-B', 'REC-3');
+        win.recordDataPoint('AG-03', 'CH-01', '25.0035', '25.0000', 0, 'REJECTED', 'CNC-03', 'PART-4', '11:02:00', '06/10/26', 'OP-C', 'REC-4');
+
+        var activeDate = win.getCurrentActiveDate();
+        log.push('Active date: ' + activeDate);
+        win.renderOverallPage();
+
+        var ovGauges = doc.getElementById('ovTotalGauges').textContent;
+        var ovOk = doc.getElementById('ovOk').textContent;
+        var ovRework = doc.getElementById('ovRework').textContent;
+        var ovReject = doc.getElementById('ovReject').textContent;
+
+        log.push('Overall page counts -> Gauges: ' + ovGauges + ', Ok: ' + ovOk + ', Rework: ' + ovRework + ', Reject: ' + ovReject);
+
+        // Now open report page
+        win.openReportsPage();
+        var repTot = doc.getElementById('repTotalCount').textContent;
+        var repOk = doc.getElementById('repAcceptedCount').textContent;
+        var repRew = doc.getElementById('repReworkCount').textContent;
+        var repRej = doc.getElementById('repRejectedCount').textContent;
+        var repMatch = doc.getElementById('repMatchingCount').textContent;
+
+        log.push('Report page stats -> Total: ' + repTot + ', Ok: ' + repOk + ', Rework: ' + repRew + ', Reject: ' + repRej);
+        log.push('Report matching text -> ' + repMatch);
+
+        // Test sorting by Air Gauge Descending
+        win.reportSortBy = 'ag_desc';
+        win.renderReportsPage();
+        var reportItems = doc.querySelectorAll('.report-item');
+        var firstAg = reportItems[0] ? reportItems[0].getAttribute('data-ag') : 'none';
+        log.push('First AG on ag_desc: ' + firstAg);
+
+        document.getElementById('results').textContent = log.join(' || ');
+      };
+    } catch(e) {
+      document.getElementById('results').textContent = 'ERROR: ' + e.message;
+    }
+  });
+</script>
+</body>
+</html>
+

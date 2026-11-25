@@ -1,0 +1,1538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cherry SPC — PC Cloud Workstation</title>
+  <link rel="icon" type="image/png" href="assets/cherry_icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+  <!-- CLEAN SPLASH LOADER (NO RED GLOW) -->
+  <div id="pcSplash">
+    <img src="assets/cherry_full_logo.png" alt="Cherry Precision" class="splash-logo" />
+    <div class="splash-bar-wrap"><div class="splash-bar-fill" id="splashBarFill"></div></div>
+    <div class="splash-sub" id="splashStatusText">Connecting to Cherry SPC Cloud...</div>
+  </div>
+
+  <!-- CLOUD AUTHENTICATION OVERLAY -->
+  <div id="authOverlay">
+    <div class="auth-shell">
+      <div class="auth-brand-pane">
+        <div>
+          <div class="auth-brand-logo-box">
+            <img src="assets/cherry_full_logo.png" alt="Cherry Precision" />
+          </div>
+          <h2>Cherry SPC<br />PC Cloud Workstation</h2>
+          <p>Unified real-time Statistical Process Control, live multi-gauge run charts, USB data import, and plant-wide cloud masters synced seamlessly with Cherry Mobile Cloud.</p>
+          <ul class="auth-feature-list">
+            <li><span class="auth-feature-dot"></span>Live 2-way Firebase Cloud sync with Mobile App</li>
+            <li><span class="auth-feature-dot"></span>Real-time Multi-Channel Run Charts &amp; X̄-R Analysis</li>
+            <li><span class="auth-feature-dot"></span>Cherry USB .TXT / .CSV Import &amp; Cloud Upload</li>
+            <li><span class="auth-feature-dot"></span>Complete Masters, Tolerances, Idle &amp; Shift Engine</li>
+          </ul>
+        </div>
+        <div style="font-size:11px; color:rgba(255,255,255,0.55);">Cherry Precision Products · Coimbatore</div>
+      </div>
+
+      <div class="auth-form-pane">
+        <div class="auth-tabs">
+          <button type="button" class="auth-tab-btn active" id="authTabSignIn">Sign In</button>
+          <button type="button" class="auth-tab-btn" id="authTabRegister">New Setup / Register</button>
+        </div>
+
+        <div class="auth-err" id="authErrorBox"></div>
+
+        <!-- SIGN IN FORM -->
+        <form id="authSignInForm">
+          <div class="form-group">
+            <label class="form-label" for="authLoginEmail">Email Address</label>
+            <input type="email" id="authLoginEmail" class="form-input" placeholder="admin@company.com" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="authLoginPass">Password</label>
+            <input type="password" id="authLoginPass" class="form-input" placeholder="Enter password" required />
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:16px;">
+            <span id="authCloudBadge" style="font-size:11.5px; font-weight:700; color:var(--text-500);">Connecting to Cherry SPC Cloud...</span>
+            <button type="button" id="authForgotBtn" style="background:none; border:none; color:var(--cherry); font-size:12px; font-weight:700; cursor:pointer;">Forgot Password?</button>
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%; height:42px;">Sign In to PC Cloud</button>
+        </form>
+
+        <!-- REGISTER FORM -->
+        <form id="authRegisterForm" style="display:none;">
+          <div class="form-row-2">
+            <div class="form-group">
+              <label class="form-label" for="authRegOrg">Organization / Plant</label>
+              <input type="text" id="authRegOrg" class="form-input" placeholder="Cherry Precision Works" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="authRegRole">Account Role</label>
+              <select id="authRegRole" class="form-select">
+                <option value="admin">Admin (Full Control)</option>
+                <option value="user">User (View / Reports)</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="form-group">
+              <label class="form-label" for="authRegName">Full Name</label>
+              <input type="text" id="authRegName" class="form-input" placeholder="Your Name" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="authRegMobile">Mobile Number</label>
+              <input type="tel" id="authRegMobile" class="form-input" placeholder="10-digit mobile" required />
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="authRegEmail">Email Address</label>
+            <input type="email" id="authRegEmail" class="form-input" placeholder="name@company.com" required />
+          </div>
+          <div class="form-row-2">
+            <div class="form-group">
+              <label class="form-label" for="authRegPass">Password</label>
+              <input type="password" id="authRegPass" class="form-input" placeholder="Min 6 chars" required />
+            </div>
+            <div class="form-group" id="authRegAdminKeyGroup">
+              <label class="form-label" for="authRegAdminKey">Admin Passkey</label>
+              <input type="password" id="authRegAdminKey" class="form-input" placeholder="cherry@123" />
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%; height:42px; margin-top:4px;">Create Cloud Account</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN DESKTOP SHELL -->
+  <div class="app-shell">
+    <!-- SIDEBAR -->
+    <aside class="sidebar" id="appSidebar">
+      <div class="sidebar-brand">
+        <img src="assets/cherry_full_logo.png" alt="Cherry SPC" class="sidebar-brand-logo" />
+        <img src="assets/cherry_icon.png" alt="Cherry" class="sidebar-brand-mini" />
+        <button type="button" class="sidebar-toggle-btn" id="sidebarToggleBtn" title="Toggle Sidebar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-section-lbl">Cherry SPC</div>
+        <button type="button" class="nav-btn active" data-nav="viewHome">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          <span>Home</span>
+        </button>
+        <button type="button" class="nav-btn" data-nav="viewSettings" id="navSettingsBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
+        <button type="button" class="nav-btn" data-nav="viewRunChart">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 9l-5 5-4-4-6 6"/></svg>
+          <span>Run Chart</span>
+        </button>
+        <button type="button" class="nav-btn" data-nav="viewLiveData">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Live Data</span>
+        </button>
+        <button type="button" class="nav-btn" data-nav="viewUsbData">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>USB</span>
+        </button>
+        <button type="button" class="nav-btn" data-nav="viewReports">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <span>Report</span>
+        </button>
+        <button type="button" class="nav-btn" data-nav="viewAboutUs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          <span>About Us</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button type="button" class="nav-btn" data-nav="viewLogout">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span>Logout</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- MAIN COLUMN -->
+    <div class="main-col">
+      <!-- TOP HEADER -->
+      <header class="top-header">
+        <div class="header-left">
+          <div>
+            <h1 class="header-page-title" id="headerPageTitle">Home Dashboard</h1>
+            <div class="header-page-sub" id="headerPageSub">CHERRY PRECISION · PC CLOUD WORKSTATION</div>
+          </div>
+        </div>
+        <div class="header-right">
+          <div class="cloud-pill is-offline" id="cloudStatusPill">
+            <span class="pulse-dot"></span>
+            <span id="cloudStatusText">Connecting...</span>
+          </div>
+          <div class="header-clock mono" id="headerClock">--:--:--</div>
+          <button type="button" class="header-alert-btn" id="openAlertsBtn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span>Alerts</span>
+            <span class="alert-count-badge" id="headerAlertCount">0</span>
+          </button>
+          <div class="header-user-chip" id="headerUserChip">
+            <span class="header-user-avatar" id="headerUserInitials">AD</span>
+            <span id="headerUserName">Admin</span>
+            <span class="role-tag" id="headerUserRole">ADMIN</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- MAIN WORKSPACE -->
+      <main class="workspace">
+
+        <!-- ========================================================
+             PAGE 1: HOME DASHBOARD
+             ======================================================== -->
+        <section class="page-view active" id="viewHome">
+          <div class="home-hero-grid">
+            <div class="hero-reading-card">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <span class="badge badge-ag" id="homeHeroAg">AG-01</span>
+                  <span class="badge badge-ch" id="homeHeroCh">CH-01</span>
+                  <span class="badge badge-accept" id="homeHeroStatus">READY</span>
+                </div>
+                <span class="mono" style="font-size:12px; color:var(--text-500); font-weight:700;" id="homeHeroTime">Waiting for reading</span>
+              </div>
+              <div>
+                <span class="hero-reading-big" id="homeHeroReading">--.----</span>
+                <span class="hero-reading-unit">mm</span>
+              </div>
+              <div style="display:flex; gap:18px; flex-wrap:wrap; font-size:12px; color:var(--text-600); font-weight:600;">
+                <span>Drawing: <b class="mono" id="homeHeroDrawing">--.---- mm</b></span>
+                <span>Machine: <b id="homeHeroMachine">--</b></span>
+                <span>Operator: <b id="homeHeroOperator">--</b></span>
+                <span>Item: <b id="homeHeroItem">--</b></span>
+              </div>
+            </div>
+
+            <div class="card" style="margin-bottom:0; display:flex; flex-direction:column; justify-content:space-between;">
+              <div>
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+                  <span class="badge badge-accept" id="homeShiftBadge"><span class="pulse-dot"></span> ACTIVE SHIFT</span>
+                  <span class="mono" style="font-size:12px; font-weight:800; color:var(--text-700);" id="homeShiftWindow">06:00 – 14:00</span>
+                </div>
+                <h3 style="margin:0 0 4px 0; font-size:18px; font-weight:800;" id="homeShiftName">Shift 1 (Morning)</h3>
+                <div style="font-size:12px; color:var(--text-500);" id="homeOrgSubtitle">Organization: Cherry Precision Products</div>
+              </div>
+              <div class="kpi-grid-2" style="margin:14px 0 0 0;">
+                <div class="kpi-card" style="background:var(--emerald-soft); border-color:var(--emerald-border); padding:11px 14px;">
+                  <div class="kpi-lbl" style="color:var(--emerald);">Active Stations</div>
+                  <div class="kpi-val" style="color:var(--emerald); font-size:24px;" id="homeActiveCount">0</div>
+                </div>
+                <div class="kpi-card" style="background:var(--cherry-soft); border-color:var(--cherry-border); padding:11px 14px;">
+                  <div class="kpi-lbl" style="color:var(--cherry);">Idle Stations</div>
+                  <div class="kpi-val" style="color:var(--cherry); font-size:24px;" id="homeIdleCount">0</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-grid-4">
+            <div class="kpi-card">
+              <div class="kpi-lbl">Today Total Parts</div>
+              <div class="kpi-val" id="homeKpiTotal">0</div>
+              <div class="kpi-meta" id="homeKpiFleetMeta">0 stations detected</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-lbl" style="color:var(--emerald);">Accepted</div>
+              <div class="kpi-val" style="color:var(--emerald);" id="homeKpiAccept">0</div>
+              <div class="kpi-meta" id="homeKpiAcceptPct">0.0% yield</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-lbl" style="color:var(--amber);">Rework</div>
+              <div class="kpi-val" style="color:var(--amber);" id="homeKpiRework">0</div>
+              <div class="kpi-meta" id="homeKpiReworkPct">0.0%</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-lbl" style="color:var(--cherry);">Rejected</div>
+              <div class="kpi-val" style="color:var(--cherry);" id="homeKpiReject">0</div>
+              <div class="kpi-meta" id="homeKpiRejectPct">0.0%</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head" style="flex-wrap:wrap; gap:10px;">
+              <div class="card-title-wrap">
+                <span class="card-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
+                <div>
+                  <h3 class="card-title">Today's Shift Production Data</h3>
+                  <div class="card-sub" id="homeShiftTableSub">Showing today's configured shifts</div>
+                </div>
+              </div>
+              <div class="home-shift-tabs" id="homeShiftTabs"></div>
+            </div>
+            <div class="table-wrap" style="max-height:420px; overflow-y:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="text-align:center;">Shift</th>
+                    <th style="text-align:center;">Time</th>
+                    <th style="text-align:center;">Air Gauge</th>
+                    <th style="text-align:center;">Channel</th>
+                    <th style="text-align:right;">Reading (mm)</th>
+                    <th style="text-align:right;">Drawing (mm)</th>
+                    <th style="text-align:right;">Deviation</th>
+                    <th style="text-align:center;">Status</th>
+                    <th style="text-align:left;">Machine</th>
+                    <th style="text-align:left;">Operator</th>
+                    <th style="text-align:left;">Component</th>
+                  </tr>
+                </thead>
+                <tbody id="homeShiftTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========================================================
+             PAGE 2: LIVE DATA MONITOR
+             ======================================================== -->
+        <section class="page-view" id="viewLiveData">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title-wrap">
+                <span class="card-icon is-emerald"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+                <div><h3 class="card-title">Live Fleet Stations</h3><div class="card-sub">Click any station card to inspect it in Run Chart or SPC Analysis</div></div>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button type="button" class="btn btn-sm" id="liveExportCsvBtn">Export Live CSV</button>
+              </div>
+            </div>
+            <div class="station-grid" id="liveStationGrid"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title-wrap">
+                <span class="card-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></span>
+                <div><h3 class="card-title">Real-Time Measurement Feed</h3><div class="card-sub" id="liveFeedMeta">Latest readings streamed from Cloud</div></div>
+              </div>
+              <div class="live-table-controls">
+                <div class="live-filter-item live-filter-ag">
+                  <select id="liveFilterAg" class="form-select"></select>
+                </div>
+                <div class="live-filter-item live-filter-status">
+                  <select id="liveFilterStatus" class="form-select">
+                    <option value="ALL">All Status</option>
+                    <option value="ACCEPTED">Accepted</option>
+                    <option value="REWORK">Rework</option>
+                    <option value="REJECTED">Rejected</option>
+                  </select>
+                </div>
+                <div class="live-filter-item live-filter-search">
+                  <input type="text" id="liveSearchInput" class="form-input" placeholder="Search part / op / machine..." />
+                </div>
+              </div>
+            </div>
+            <div class="table-wrap" style="max-height:460px; overflow-y:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width:95px; text-align:center;">Date</th>
+                    <th style="width:90px; text-align:center;">Time</th>
+                    <th style="width:90px; text-align:center;">Air Gauge</th>
+                    <th style="width:85px; text-align:center;">Channel</th>
+                    <th style="width:115px; text-align:right;">Reading (mm)</th>
+                    <th style="width:115px; text-align:right;">Drawing (mm)</th>
+                    <th style="width:100px; text-align:right;">Deviation</th>
+                    <th style="width:110px; text-align:center;">Status</th>
+                    <th style="min-width:110px; text-align:left;">Machine</th>
+                    <th style="min-width:110px; text-align:left;">Operator</th>
+                    <th style="min-width:100px; text-align:left;">Item</th>
+                    <th style="min-width:110px; text-align:left;">Component</th>
+                  </tr>
+                </thead>
+                <tbody id="liveTableBody"></tbody>
+              </table>
+            </div>
+            <!-- Overall Table Footer Aligned Below Table -->
+            <div class="live-table-footer" id="liveTableFooter">
+              <div class="live-footer-left">
+                <span class="live-pulse-dot"></span>
+                <span id="liveFooterSummary">Showing 0 of 0 cloud readings</span>
+              </div>
+              <div class="live-footer-right">
+                <span class="badge badge-accept" id="liveFooterAccept">0 Accepted</span>
+                <span class="badge badge-rework" id="liveFooterRework">0 Rework</span>
+                <span class="badge badge-reject" id="liveFooterReject">0 Rejected</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========================================================
+             PAGE 3: MULTI-PANEL RUN CHART WALL (RunChatPage)
+             ======================================================== -->
+        <section class="page-view" id="viewRunChart">
+          <div class="filter-bar" style="justify-content:space-between; align-items:center;">
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" id="btnAddRunChart">+ Add Run Chart Panel</button>
+              <span style="font-size:12px; color:var(--text-500); font-weight:600;">Scroll back &amp; forth on any chart · Click <b>⛶</b> for Full Screen SPC &amp; Readings</span>
+            </div>
+            <div class="rc-tricolor-legend">
+              <span class="rc-leg-item"><span class="rc-leg-swatch" style="background:#FFF1F2; border-color:#EF4444;"></span>Reject / High</span>
+              <span class="rc-leg-item"><span class="rc-leg-swatch" style="background:#ECFDF5; border-color:#10B981;"></span>Within Tolerance</span>
+              <span class="rc-leg-item"><span class="rc-leg-swatch" style="background:#FFFBEB; border-color:#EAB308;"></span>Rework / Low</span>
+            </div>
+          </div>
+          <div class="runchart-grid" id="runChartWall"></div>
+        </section>
+
+        <!-- ========================================================
+             PAGE 4: USB DATA IMPORT & CLOUD UPLOAD (UsbDataPage)
+             ======================================================== -->
+        <section class="page-view" id="viewUsbData">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title-wrap">
+                <span class="card-icon is-indigo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></span>
+                <div><h3 class="card-title">Cherry USB Data Import</h3><div class="card-sub">Import Cherry Air Gauge .TXT files (e.g. 010923A1.TXT) or .CSV exports, assign Item/Customer/Machine, and sync directly to Cloud</div></div>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn" id="btnUsbAssignPopup" disabled>Assign Item / Customer</button>
+                <button type="button" class="btn btn-emerald" id="btnUsbUploadCloud" disabled>Upload &amp; Sync to Cloud</button>
+                <button type="button" class="btn btn-soft-danger" id="btnUsbClear" disabled>Clear</button>
+              </div>
+            </div>
+
+            <div class="usb-dropzone" id="usbDropZone">
+              <input type="file" id="usbFileInput" accept=".txt,.csv" multiple style="display:none;" />
+              <div style="font-size:15px; font-weight:800; color:var(--text-900); margin-bottom:5px;">Drop Cherry USB .TXT / .CSV files here or click to browse</div>
+              <div style="font-size:12px; color:var(--text-500);">Supports full Cherry packet format (*HHMMSS...#) with automatic Date, Air Gauge, Channel, Reading, Drawing, UTL &amp; LTL extraction</div>
+            </div>
+
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+              <span id="usbSummaryText" style="font-size:12.5px; font-weight:700; color:var(--text-600);">No USB file loaded yet.</span>
+            </div>
+
+            <div class="table-wrap" style="max-height:420px; overflow-y:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th><th>Date</th><th>Time</th><th>AG</th><th>CH</th><th>Reading</th><th>Drawing</th><th>UTL</th><th>LTL</th><th>Status</th><th>Machine</th><th>Operator</th><th>Item</th><th>Customer</th>
+                  </tr>
+                </thead>
+                <tbody id="usbTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========================================================
+             PAGE 5: PRODUCTION REPORTS (ReportPage)
+             ======================================================== -->
+        <section class="page-view" id="viewReports">
+          <div class="filter-bar">
+            <div class="filter-field" style="min-width:130px;">
+              <label>From Date</label>
+              <button type="button" id="btnRepFromDate" class="btn date-trigger-btn" style="height:36px; justify-content:space-between; font-family:'JetBrains Mono',monospace; font-size:12px; background:#F8FAFC; border:1.5px solid #E2E8F0; border-radius:9px; padding:0 10px; width:100%;">
+                <span id="lblRepFromDate" style="color:var(--text-600); font-weight:600;">All Dates</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400); flex-shrink:0;"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+              </button>
+              <input type="hidden" id="repFromDate" value="" />
+            </div>
+            <div class="filter-field" style="min-width:130px;">
+              <label>To Date</label>
+              <button type="button" id="btnRepToDate" class="btn date-trigger-btn" style="height:36px; justify-content:space-between; font-family:'JetBrains Mono',monospace; font-size:12px; background:#F8FAFC; border:1.5px solid #E2E8F0; border-radius:9px; padding:0 10px; width:100%;">
+                <span id="lblRepToDate" style="color:var(--text-600); font-weight:600;">All Dates</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400); flex-shrink:0;"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+              </button>
+              <input type="hidden" id="repToDate" value="" />
+            </div>
+            <div class="filter-field" style="min-width:115px;">
+              <label>From Time (24H)</label>
+              <button type="button" id="btnRepFromTime" class="btn" style="height:36px; justify-content:space-between; font-family:'JetBrains Mono',monospace;">
+                <span id="lblRepFromTime">00:00:00</span><span>🕒</span>
+              </button>
+              <input type="hidden" id="repFromTimeVal" value="" />
+            </div>
+            <div class="filter-field" style="min-width:115px;">
+              <label>To Time (24H)</label>
+              <button type="button" id="btnRepToTime" class="btn" style="height:36px; justify-content:space-between; font-family:'JetBrains Mono',monospace;">
+                <span id="lblRepToTime">23:59:59</span><span>🕒</span>
+              </button>
+              <input type="hidden" id="repToTimeVal" value="" />
+            </div>
+            <div class="filter-field">
+              <label>Air Gauge</label>
+              <select id="repFilterAg" class="form-select" style="height:36px;"></select>
+            </div>
+            <div class="filter-field">
+              <label>Channel</label>
+              <select id="repFilterCh" class="form-select" style="height:36px;"></select>
+            </div>
+            <div class="filter-field">
+              <label>Status</label>
+              <select id="repFilterStatus" class="form-select" style="height:36px;">
+                <option value="ALL">All Status</option>
+                <option value="ACCEPTED">Accepted</option>
+                <option value="REWORK">Rework</option>
+                <option value="REJECTED">Rejected</option>
+              </select>
+            </div>
+            <div class="filter-field">
+              <label>Customer</label>
+              <select id="repFilterCustomer" class="form-select" style="height:36px;">
+                <option value="ALL">All Customers</option>
+              </select>
+            </div>
+            <div class="filter-field">
+              <label>Operator</label>
+              <select id="repFilterOperator" class="form-select" style="height:36px;">
+                <option value="ALL">All Operators</option>
+              </select>
+            </div>
+            <div class="filter-field">
+              <label>Machine</label>
+              <select id="repFilterMachine" class="form-select" style="height:36px;">
+                <option value="ALL">All Machines</option>
+              </select>
+            </div>
+            <div class="filter-field">
+              <label>Item</label>
+              <select id="repFilterItem" class="form-select" style="height:36px;">
+                <option value="ALL">All Items</option>
+              </select>
+            </div>
+            <div class="filter-field" style="flex:1; min-width:150px;">
+              <label>Search</label>
+              <input type="text" id="repSearchInput" class="form-input" style="height:36px;" placeholder="Search all fields..." />
+            </div>
+            <div style="display:flex; gap:6px; align-self:flex-end;">
+              <button type="button" class="btn btn-sm" style="height:36px;" id="repResetFiltersBtn">Reset</button>
+              <button type="button" class="btn btn-sm" style="height:36px;" id="repExportCsvBtn">CSV</button>
+              <button type="button" class="btn btn-sm" style="height:36px;" id="repPrintPdfBtn">PDF</button>
+              <button type="button" class="btn btn-primary btn-sm" style="height:36px;" id="repOpenSpcBtn">📊 SPC Analysis</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid-4">
+            <div class="kpi-card"><div class="kpi-lbl">Shortlisted Records</div><div class="kpi-val" id="repKpiTotal">0</div></div>
+            <div class="kpi-card"><div class="kpi-lbl" style="color:var(--emerald);">Accepted</div><div class="kpi-val" style="color:var(--emerald);" id="repKpiAccept">0</div></div>
+            <div class="kpi-card"><div class="kpi-lbl" style="color:var(--amber);">Rework</div><div class="kpi-val" style="color:var(--amber);" id="repKpiRework">0</div></div>
+            <div class="kpi-card"><div class="kpi-lbl" style="color:var(--cherry);">Rejected</div><div class="kpi-val" style="color:var(--cherry);" id="repKpiReject">0</div></div>
+          </div>
+
+          <div class="card" style="padding:0; overflow:hidden;">
+            <div class="rep-sel-bar">
+              <span id="repActiveScopeNote">0 shortlisted record(s) · Filter or tick rows, then click 📊 SPC Analysis for detailed math</span>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <button type="button" class="btn btn-sm" id="repClearSelBtn" style="display:none;">Clear Selection</button>
+                <button type="button" class="btn btn-primary btn-sm" id="repInlineSpcBtn">📊 Run SPC Analysis on Shortlisted Data</button>
+              </div>
+            </div>
+            <div class="table-wrap" style="max-height:380px; overflow-y:auto; border:none; border-radius:0;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width:34px; text-align:center;"><input type="checkbox" class="rep-row-chk" id="repSelectAllChk" title="Select / Deselect all shortlisted rows" /></th>
+                    <th style="width:45px; text-align:center;">#</th>
+                    <th style="width:95px; text-align:center;" class="rep-th-sortable" data-sort="datetime" title="Click to sort by Date &amp; Time">Date <span class="sort-icon"></span></th>
+                    <th style="width:90px; text-align:center;" class="rep-th-sortable" data-sort="datetime" title="Click to sort by Date &amp; Time">Time <span class="sort-icon"></span></th>
+                    <th style="width:85px; text-align:center;">Air Gauge</th>
+                    <th style="width:80px; text-align:center;">Channel</th>
+                    <th style="width:110px; text-align:right;" class="rep-th-sortable" data-sort="reading" title="Click to sort by Reading">Reading (mm) <span class="sort-icon"></span></th>
+                    <th style="width:110px; text-align:right;">Drawing (mm)</th>
+                    <th style="width:100px; text-align:right;" class="rep-th-sortable" data-sort="deviation" title="Click to sort by Deviation">Deviation <span class="sort-icon"></span></th>
+                    <th style="width:105px; text-align:center;" class="rep-th-sortable" data-sort="status" title="Click to sort by Status">Status <span class="sort-icon"></span></th>
+                    <th style="min-width:105px; text-align:left;" class="rep-th-sortable" data-sort="machine" title="Click to sort by Machine">Machine <span class="sort-icon"></span></th>
+                    <th style="min-width:105px; text-align:left;" class="rep-th-sortable" data-sort="operator" title="Click to sort by Operator">Operator <span class="sort-icon"></span></th>
+                    <th style="min-width:95px; text-align:left;" class="rep-th-sortable" data-sort="item" title="Click to sort by Item">Item <span class="sort-icon"></span></th>
+                    <th style="min-width:105px; text-align:left;" class="rep-th-sortable" data-sort="customer" title="Click to sort by Customer">Customer <span class="sort-icon"></span></th>
+                  </tr>
+                </thead>
+                <tbody id="repTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- INLINE SPC ANALYSIS & DETAILED MATHEMATICAL CALCULATIONS (RIGHT INSIDE REPORT PAGE!) -->
+          <div class="rep-spc-inline" id="repSpcPane">
+            <!-- SPC Spec & Subgroup Controls + Capability Banner -->
+            <div class="card" style="padding:14px 16px; border-color:var(--cherry-border);">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid var(--border-light);">
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                  <span class="badge badge-reject" style="font-size:11.5px; padding:4px 10px;">📊 INLINE SPC ANALYSIS</span>
+                  <div>
+                    <div style="font-size:15px; font-weight:900; color:var(--text-900);" id="spcRatingHeadline">Process Capability</div>
+                    <div style="font-size:11.5px; color:var(--text-500); font-weight:600;" id="spcDatasetSummary">--</div>
+                  </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span class="badge badge-accept" style="font-size:13.5px; padding:7px 14px;" id="spcHeroCpkBadge">Cpk = --</span>
+                  <button type="button" class="btn btn-sm" id="spcPrintPdfBtn">Print / Save SPC PDF</button>
+                  <button type="button" class="btn btn-sm" id="spcHideBtn">✕ Hide SPC</button>
+                </div>
+              </div>
+              <div style="display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap;">
+                <div class="filter-field" style="min-width:95px;">
+                  <label>Subgroup n</label>
+                  <select id="spcSubgroupSel" class="form-select" style="height:34px;">
+                    <option value="5" selected>5</option>
+                    <option value="10">10</option>
+                    <option value="25">25</option>
+                  </select>
+                </div>
+                <div class="filter-field" style="min-width:105px;">
+                  <label>LTL (LSL)</label>
+                  <input type="number" step="0.0001" id="spcLslInput" class="form-input mono" style="height:34px;" placeholder="Auto" />
+                </div>
+                <div class="filter-field" style="min-width:105px;">
+                  <label>Nominal (D)</label>
+                  <input type="number" step="0.0001" id="spcNomInput" class="form-input mono" style="height:34px;" placeholder="Auto" />
+                </div>
+                <div class="filter-field" style="min-width:105px;">
+                  <label>UTL (USL)</label>
+                  <input type="number" step="0.0001" id="spcUslInput" class="form-input mono" style="height:34px;" placeholder="Auto" />
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" style="height:34px;" id="spcRunBtn">Recalculate Math</button>
+              </div>
+            </div>
+
+            <!-- ROW 1: CHERRY_SPC.py 10-COLUMN SUBGROUP SHEET (LEFT) + CONTROL LIMITS & CAPABILITY CARD (RIGHT) -->
+            <div class="spc-cherry-split">
+              <div class="card" style="margin-bottom:0;">
+                <div class="card-head" style="margin-bottom:10px;">
+                  <div>
+                    <h3 class="card-title">SPC Subgroup Data Sheet</h3>
+                    <div class="card-sub" id="spcMatrixSub">Shortlisted readings grouped by subgroup size with X̄ (Mean) &amp; R (Range)</div>
+                  </div>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <span class="badge badge-nonop mono" id="spcBadgeLtl">LTL: --</span>
+                    <span class="badge badge-nonop mono" id="spcBadgeUtl">UTL: --</span>
+                  </div>
+                </div>
+                <div class="table-wrap" style="max-height:310px; overflow:auto;">
+                  <table class="spc-matrix-table">
+                    <thead id="spcMatrixHead"></thead>
+                    <tbody id="spcMatrixBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="spc-cap-panel">
+                <div>
+                  <div class="spc-cap-section-title">Control Limits</div>
+                  <div class="spc-cl-grid">
+                    <div class="spc-cl-item"><span>UCL (X̄)</span><b class="mono" id="spcClUclX">--</b></div>
+                    <div class="spc-cl-item"><span>LCL (X̄)</span><b class="mono" id="spcClLclX">--</b></div>
+                    <div class="spc-cl-item"><span>UCL (R)</span><b class="mono" id="spcClUclR">--</b></div>
+                    <div class="spc-cl-item"><span>LCL (R)</span><b class="mono" id="spcClLclR">--</b></div>
+                    <div class="spc-cl-item"><span>X̄̄ (Grand Mean)</span><b class="mono" id="spcClXbar">--</b></div>
+                    <div class="spc-cl-item"><span>R̄ (Avg Range)</span><b class="mono" id="spcClRbar">--</b></div>
+                  </div>
+                </div>
+
+                <div class="spc-cap-perf-cols">
+                  <div class="spc-cap-col is-cap">
+                    <div class="spc-cap-section-title" style="color:var(--cherry-dark);">Process Capability</div>
+                    <div class="spc-cap-kv"><span>σ (Within)</span><b class="mono" id="spcCapSigma">--</b></div>
+                    <div class="spc-cap-kv"><span>CPKₗ</span><b class="mono" id="spcCapCpkl">--</b></div>
+                    <div class="spc-cap-kv"><span>CPKᵤ</span><b class="mono" id="spcCapCpku">--</b></div>
+                    <div class="spc-cap-kv" style="font-size:13.5px; color:var(--cherry-dark);"><span>CPK</span><b class="mono" id="spcCapCpk">--</b></div>
+                    <div class="spc-cap-kv" style="color:var(--cherry-dark);"><span>CP</span><b class="mono" id="spcCapCp">--</b></div>
+                  </div>
+
+                  <div class="spc-cap-col is-perf">
+                    <div class="spc-cap-section-title" style="color:#B45309;">Process Performance</div>
+                    <div class="spc-cap-kv"><span>Std Dev (s)</span><b class="mono" id="spcPerfStd">--</b></div>
+                    <div class="spc-cap-kv"><span>Ppkₗ</span><b class="mono" id="spcPerfPpkl">--</b></div>
+                    <div class="spc-cap-kv"><span>Ppkᵤ</span><b class="mono" id="spcPerfPpku">--</b></div>
+                    <div class="spc-cap-kv" style="font-size:13.5px; color:#B45309;"><span>Ppk</span><b class="mono" id="spcPerfPpk">--</b></div>
+                    <div class="spc-cap-kv" style="color:#B45309;"><span>Pp</span><b class="mono" id="spcPerfPp">--</b></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ROW 2: CALCULATIONS FOR HISTOGRAM -->
+            <div class="card">
+              <div class="card-head" style="margin-bottom:10px;">
+                <h3 class="card-title">Calculations for Histogram</h3>
+                <span class="mono" style="font-size:11.5px; color:var(--text-500); font-weight:700;" id="spcOosMeta">Out of Spec: 0</span>
+              </div>
+              <div class="spc-hist-calc-grid">
+                <div class="spc-hist-calc-item"><span>Process Width (P = 6σ)</span><b id="spcHistP">--</b></div>
+                <div class="spc-hist-calc-item"><span>Specification Width (S)</span><b id="spcHistS">--</b></div>
+                <div class="spc-hist-calc-item"><span>Total Range (Xmax − Xmin)</span><b id="spcHistRange">--</b></div>
+                <div class="spc-hist-calc-item"><span>Design Center (D)</span><b id="spcHistD">--</b></div>
+                <div class="spc-hist-calc-item"><span>Class Interval (h)</span><b id="spcHistInt">--</b></div>
+                <div class="spc-hist-calc-item"><span>No. of Classes (k)</span><b id="spcHistK">--</b></div>
+                <div class="spc-hist-calc-item"><span>Min / Max Reading</span><b id="spcHistMinMax">--</b></div>
+                <div class="spc-hist-calc-item"><span>No. of Readings (N)</span><b id="spcHistN">--</b></div>
+                <div class="spc-hist-calc-item"><span>Shift of X̄ from 'D'</span><b id="spcHistShift">--</b></div>
+              </div>
+            </div>
+
+            <!-- ROW 3: X-BAR & R CONTROL CHARTS -->
+            <div class="grid-2-col" style="margin-bottom:16px;">
+              <div class="card" style="margin-bottom:0;">
+                <div class="card-head" style="flex-wrap:wrap; gap:6px;">
+                  <div>
+                    <h3 class="card-title">X-Bar (Mean) Control Chart</h3>
+                    <span class="mono" style="font-size:11px; color:var(--text-500);" id="spcXbarLimits">--</span>
+                  </div>
+                  <button type="button" class="btn btn-sm spc-expand-trigger" data-spc-chart="xbar">⛶ Expand</button>
+                </div>
+                <div class="spc-chart-box" id="spcXbarChartHost"></div>
+              </div>
+              <div class="card" style="margin-bottom:0;">
+                <div class="card-head" style="flex-wrap:wrap; gap:6px;">
+                  <div>
+                    <h3 class="card-title">R (Range) Control Chart</h3>
+                    <span class="mono" style="font-size:11px; color:var(--text-500);" id="spcRLimits">--</span>
+                  </div>
+                  <button type="button" class="btn btn-sm spc-expand-trigger" data-spc-chart="r">⛶ Expand</button>
+                </div>
+                <div class="spc-chart-box" id="spcRChartHost"></div>
+              </div>
+            </div>
+
+            <!-- ROW 4: CAPABILITY HISTOGRAM & FREQUENCY DISTRIBUTION TABLE -->
+            <div class="grid-2-col" style="margin-bottom:16px;">
+              <div class="card" style="margin-bottom:0;">
+                <div class="card-head" style="flex-wrap:wrap; gap:6px;">
+                  <h3 class="card-title">Capability Histogram &amp; Normal Curve</h3>
+                  <button type="button" class="btn btn-sm spc-expand-trigger" data-spc-chart="histogram">⛶ Expand Histogram</button>
+                </div>
+                <div class="spc-chart-box" id="spcHistChartHost"></div>
+              </div>
+              <div class="card" style="margin-bottom:0;">
+                <div class="card-head"><h3 class="card-title">Frequency Distribution Table</h3></div>
+                <div class="table-wrap" style="max-height:245px; overflow-y:auto;">
+                  <table class="data-table">
+                    <thead><tr><th>Class Interval (mm)</th><th>Midpoint</th><th>Freq (f)</th><th>% Share</th><th>Cum. %</th></tr></thead>
+                    <tbody id="spcFreqBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- ROW 5: OVERALL SHORTLISTED DATA GRAPH -->
+            <div class="card" style="margin-bottom:0;">
+              <div class="card-head" style="flex-wrap:wrap; gap:8px;">
+                <div class="card-title-wrap">
+                  <span class="card-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+                  <div>
+                    <h3 class="card-title">Overall Shortlisted Data Graph</h3>
+                    <div class="card-sub" id="spcOverallChartSub">All shortlisted readings in sequence with Nominal &amp; Tolerance limits</div>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-sm spc-expand-trigger" data-spc-chart="overall">⛶ Expand Graph</button>
+              </div>
+              <div class="spc-chart-box" id="spcOverallChartHost" style="min-height:260px;"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========================================================
+             PAGE 7: SETTINGS & MASTERS HUB (SettingsPage + All Masters)
+             ======================================================== -->
+        <section class="page-view" id="viewSettings">
+          <!-- SETTINGS 2-TIER CATEGORY & TAB NAVIGATION -->
+          <div class="settings-group-nav">
+            <div class="settings-category-switch" id="settingsCatSwitch">
+              <button type="button" class="settings-cat-btn active" data-scat="catComponent" id="btnCatComponent">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+                Component Settings
+              </button>
+              <button type="button" class="settings-cat-btn" data-scat="catGeneral" id="btnCatGeneral">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                General Settings
+              </button>
+            </div>
+
+            <!-- SUB-TABS: COMPONENT SETTINGS -->
+            <div class="settings-tabs-bar settings-subbar" id="subbarComponent" data-cat-bar="catComponent">
+              <button type="button" class="settings-tab-pill active" data-stab="tabComponentSetup">Component Setup</button>
+              <button type="button" class="settings-tab-pill" data-stab="tabMachineMaster">Machine Master</button>
+              <button type="button" class="settings-tab-pill" data-stab="tabItemMaster">Item Master</button>
+              <button type="button" class="settings-tab-pill" data-stab="tabOperatorMaster">Operator Master</button>
+              <button type="button" class="settings-tab-pill" data-stab="tabCustomerMaster">Customer Master</button>
+            </div>
+
+            <!-- SUB-TABS: GENERAL SETTINGS -->
+            <div class="settings-tabs-bar settings-subbar" id="subbarGeneral" data-cat-bar="catGeneral" style="display:none;">
+              <button type="button" class="settings-tab-pill" data-stab="tabIdleTime">Idle Time &amp; Status</button>
+              <button type="button" class="settings-tab-pill" data-stab="tabShiftTime">Shift Time &amp; Breaks</button>
+              <button type="button" class="settings-tab-pill" data-stab="tabPlantCalendar">Calendar &amp; Holidays</button>
+              <button type="button" class="settings-tab-pill" data-stab="tabIdleLog">Inactive Data Log</button>
+              <button type="button" class="settings-tab-pill" data-stab="tabUserAccess">User Access</button>
+            </div>
+          </div>
+
+          <!-- SUBTAB 1: COMPONENT SETUP (ComponentSetupPage + Tolerance Sync) -->
+          <div class="settings-subpane active" id="tabComponentSetup">
+            <div class="grid-master-split">
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Component &amp; Tolerance Setup</h3></div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label class="form-label">Air Gauge</label>
+                    <select id="csAgSelect" class="form-select"></select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Channel</label>
+                    <select id="csChSelect" class="form-select"></select>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Drawing Nominal (mm)</label>
+                  <input type="number" step="0.0001" id="csNominal" class="form-input mono" placeholder="e.g. 25.0000" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Feature Type</label>
+                  <div class="seg-switch cs-type-switch">
+                    <button type="button" class="seg-btn active" id="csTypeHole">Hole (ID)</button>
+                    <button type="button" class="seg-btn" id="csTypeShaft">Shaft (OD)</button>
+                  </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label class="form-label">Lower Tol (-Tol mm)</label>
+                    <input type="text" inputmode="decimal" id="csLowerTol" class="form-input mono" placeholder="-0.0100" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Upper Tol (+Tol mm)</label>
+                    <input type="text" inputmode="decimal" id="csUpperTol" class="form-input mono" placeholder="+0.0100" />
+                  </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label class="form-label">Linked Item</label>
+                    <select id="csItemSelect" class="form-select"><option value="">-- Select Item --</option></select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Linked Customer</label>
+                    <select id="csCustomerSelect" class="form-select"><option value="">-- Select Customer --</option></select>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Linked Machine</label>
+                  <select id="csMachineSelect" class="form-select"><option value="">-- Select Machine --</option></select>
+                </div>
+                <div style="display:flex; gap:8px; margin-top:6px;">
+                  <button type="button" class="btn btn-primary" style="flex:1;" id="csSaveBtn">Save &amp; Sync to Cloud</button>
+                  <button type="button" class="btn" id="csResetBtn">Reset</button>
+                </div>
+              </div>
+
+              <div class="card" style="min-width:0; max-width:100%;">
+                <div class="card-head">
+                  <div><h3 class="card-title">Configured Air Gauge &amp; Channel Specs</h3><div class="card-sub">Synced live with Mobile App (/cherry_spc_config/tolerances &amp; component_setup)</div></div>
+                </div>
+                <div class="table-wrap" style="overflow-x:auto; width:100%; max-width:100%;">
+                  <table class="data-table cs-specs-table" style="width:100%;">
+                    <thead>
+                      <tr>
+                        <th>Station</th>
+                        <th>Type</th>
+                        <th>Nominal</th>
+                        <th>Tolerance</th>
+                        <th>Spec Limits</th>
+                        <th>Item</th>
+                        <th>Customer</th>
+                        <th style="text-align:right;">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="csTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUBTAB 2: IDLE TIME & OPERATIONAL STATUS (Clean 4-Part Layout) -->
+          <div class="settings-subpane" id="tabIdleTime">
+            <div class="kpi-grid-2">
+              <div class="kpi-card" style="background:var(--emerald-soft); border-color:var(--emerald-border);">
+                <div class="kpi-lbl" style="color:var(--emerald);">● Active Stations</div>
+                <div class="kpi-val" style="color:var(--emerald);" id="idlePageActiveVal">0</div>
+              </div>
+              <div class="kpi-card" style="background:var(--cherry-soft); border-color:var(--cherry-border);">
+                <div class="kpi-lbl" style="color:var(--cherry);">● Idle Stations</div>
+                <div class="kpi-val" style="color:var(--cherry);" id="idlePageIdleVal">0</div>
+              </div>
+            </div>
+
+            <div class="grid-master-split">
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Set Idle Limit</h3></div>
+                <div class="form-row-2">
+                  <div class="form-group"><label class="form-label">Air Gauge</label><select id="idleAgSelect" class="form-select"></select></div>
+                  <div class="form-group"><label class="form-label">Channel</label><select id="idleChSelect" class="form-select"></select></div>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Idle Time Limit (Minutes)</label>
+                  <input type="number" min="1" max="180" id="idleMinsInput" class="form-input mono" value="10" />
+                  <div class="preset-chips-6">
+                    <button type="button" class="preset-chip" data-idlepreset="1">1m</button>
+                    <button type="button" class="preset-chip" data-idlepreset="3">3m</button>
+                    <button type="button" class="preset-chip" data-idlepreset="5">5m</button>
+                    <button type="button" class="preset-chip active" data-idlepreset="10">10m</button>
+                    <button type="button" class="preset-chip" data-idlepreset="15">15m</button>
+                    <button type="button" class="preset-chip" data-idlepreset="30">30m</button>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-primary" style="width:100%;" id="idleSaveLimitBtn">Save Idle Limit</button>
+              </div>
+
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head">
+                  <div><h3 class="card-title">Saved Station Limits &amp; Operational Status</h3><div class="card-sub">Toggle each AG &amp; CH between Operational and Non-Operational with reason</div></div>
+                  <span class="badge badge-accept" id="idleOpSummaryBadge">All Operational</span>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:10px;" id="idleSavedStationsList"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div><h3 class="card-title">Idle Log</h3><div class="card-sub">Shift-aware &amp; break-excluded excess-over-limit inactivity tracking</div></div>
+                <button type="button" class="btn btn-primary btn-sm" data-stab-jump="tabIdleLog">Open Inactive Data Log →</button>
+              </div>
+              <div id="idleLiveAlertsList" style="display:flex; flex-direction:column; gap:8px;"></div>
+            </div>
+          </div>
+
+          <!-- SUBTAB 3: SHIFT TIME & SCHEDULED BREAKS -->
+          <div class="settings-subpane" id="tabShiftTime">
+            <div class="grid-2-col">
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Plant Shift Schedules (24H)</h3></div>
+                <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:14px;">
+                  <button type="button" class="btn shift-preset-btn" data-shiftpreset="3_shifts">3 Shifts (8h)</button>
+                  <button type="button" class="btn shift-preset-btn" data-shiftpreset="2_shifts">2 Shifts (12h)</button>
+                  <button type="button" class="btn shift-preset-btn" data-shiftpreset="general">1 Shift (General)</button>
+                </div>
+                <div id="shiftRowsContainer" style="display:flex; flex-direction:column; gap:10px; margin-bottom:14px;"></div>
+                <button type="button" class="btn btn-primary" style="width:100%;" id="saveShiftBtn">Save Shift Timings to Cloud</button>
+              </div>
+
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head">
+                  <div><h3 class="card-title">Scheduled Breaks</h3><div class="card-sub">Excluded from inactive time &amp; synced to Cloud</div></div>
+                  <span class="badge badge-rework" id="shiftBreaksBadge">0 Breaks</span>
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px;">
+                  <button type="button" class="btn btn-sm" data-brkpreset="Lunch|13:00|13:45">Lunch</button>
+                  <button type="button" class="btn btn-sm" data-brkpreset="Morning Tea|10:30|10:45">Morning Tea</button>
+                  <button type="button" class="btn btn-sm" data-brkpreset="Evening Tea|15:30|15:45">Evening Tea</button>
+                  <button type="button" class="btn btn-sm" data-brkpreset="Dinner|20:00|20:30">Dinner</button>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Break Name</label>
+                  <input type="text" id="brkNameInput" class="form-input" placeholder="e.g. Lunch, Tea Break" />
+                </div>
+                <div class="form-row-2" style="margin-bottom:12px;">
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label">Start Time (24H)</label>
+                    <button type="button" class="btn" id="btnBrkStart" style="justify-content:space-between; font-family:'JetBrains Mono',monospace;"><span id="lblBrkStart">13:00</span><span>🕒</span></button>
+                    <input type="hidden" id="brkStartVal" value="13:00" />
+                  </div>
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label">End Time (24H)</label>
+                    <button type="button" class="btn" id="btnBrkEnd" style="justify-content:space-between; font-family:'JetBrains Mono',monospace;"><span id="lblBrkEnd">13:45</span><span>🕒</span></button>
+                    <input type="hidden" id="brkEndVal" value="13:45" />
+                  </div>
+                </div>
+                <button type="button" class="btn btn-primary" style="width:100%; margin-bottom:12px;" id="addBreakBtn">+ Add Break</button>
+                <div id="shiftBreaksList" style="display:flex; flex-direction:column; gap:8px;"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUBTAB: PLANT OPERATING CALENDAR, WEEKENDS & HOLIDAYS -->
+          <div class="settings-subpane" id="tabPlantCalendar">
+            <div class="grid-2-col">
+              <!-- Left Card: Working Days & Master Emergency Status -->
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">Plant Operating Schedule &amp; Weekends</h3>
+                    <div class="card-sub">Controls automatic weekend pause and emergency plant shutdown</div>
+                  </div>
+                  <span class="badge badge-accept" id="plantCalendarStatusBadge">Operational</span>
+                </div>
+
+                <!-- Master Factory Status Override -->
+                <div style="padding:12px; background:var(--bg-card-sub, #F8FAFC); border:1px solid var(--border-color, #E2E8F0); border-radius:10px; margin-bottom:16px;">
+                  <div style="font-weight:700; font-size:12.5px; margin-bottom:6px; color:var(--text-800);">Master Factory Operating State</div>
+                  <div style="display:flex; gap:10px; margin-bottom:10px;">
+                    <button type="button" class="btn btn-sm" id="btnPlantStateOpen" style="flex:1;">✓ Normal Production</button>
+                    <button type="button" class="btn btn-sm" id="btnPlantStateClosed" style="flex:1;">⏸️ Plant Closed (Emergency / Leave)</button>
+                  </div>
+                  <div id="plantCloseReasonWrap" style="display:none;">
+                    <label class="form-label">Closure / Leave Reason</label>
+                    <input type="text" id="plantCloseReasonInput" class="form-input" placeholder="e.g. Heavy Rain Alert, Power Maintenance, Inventory Audit" />
+                  </div>
+                </div>
+
+                <!-- Weekly Working Days -->
+                <div style="margin-bottom:16px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+                    <label class="form-label" style="margin-bottom:0;">Weekly Operating Days</label>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                      <button type="button" class="btn btn-sm" id="presetMonSat" style="font-size:11px; padding:3px 8px;">Mon – Sat</button>
+                      <button type="button" class="btn btn-sm" id="presetMonFri" style="font-size:11px; padding:3px 8px;">Mon – Fri</button>
+                      <button type="button" class="btn btn-sm" id="presetAllDays" style="font-size:11px; padding:3px 8px;">All 7 Days</button>
+                    </div>
+                  </div>
+                  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:8px;">
+                    <label style="display:flex; align-items:center; gap:6px; padding:8px 10px; background:var(--bg-card-sub, #F8FAFC); border:1px solid var(--border-color, #E2E8F0); border-radius:8px; cursor:pointer; font-size:12px; font-weight:600;"><input type="checkbox" id="calDay_mon" checked /> Monday</label>
+                    <label style="display:flex; align-items:center; gap:6px; padding:8px 10px; background:var(--bg-card-sub, #F8FAFC); border:1px solid var(--border-color, #E2E8F0); border-radius:8px; cursor:pointer; font-size:12px; font-weight:600;"><input type="checkbox" id="calDay_tue" checked /> Tuesday</label>
+                    <label style="display:flex; align-items:center; gap:6px; padding:8px 10px; background:var(--bg-card-sub, #F8FAFC); border:1px solid var(--border-color, #E2E8F0); border-radius:8px; cursor:pointer; font-size:12px; font-weight:600;"><input type="checkbox" id="calDay_wed" checked /> Wednesday</label>
+                    <label style="display:flex; align-items:center; gap:6px; padding:8px 10px; background:var(--bg-card-sub, #F8FAFC); border:1px solid var(--border-color, #E2E8F0); border-radius:8px; cursor:pointer; font-size:12px; font-weight:600;"><input type="checkbox" id="calDay_thu" checked /> Thursday</label>
+                    <label style="display:flex; align-items:center; gap:6px; padding:8px 10px; background:var(--bg-card-sub, #F8FAFC); border:1px solid var(--border-color, #E2E8F0); border-radius:8px; cursor:pointer; font-size:12px; font-weight:600;"><input type="checkbox" id="calDay_fri" checked /> Friday</label>
+                    <label style="display:flex; align-items:center; gap:6px; padding:8px 10px; background:var(--bg-card-sub, #F8FAFC); border:1px solid var(--border-color, #E2E8F0); border-radius:8px; cursor:pointer; font-size:12px; font-weight:600;"><input type="checkbox" id="calDay_sat" checked /> Saturday</label>
+                    <label style="display:flex; align-items:center; gap:6px; padding:8px 10px; background:#FFF1F2; border:1px solid #FECDD3; border-radius:8px; cursor:pointer; font-size:12px; font-weight:700; color:#BE123C;"><input type="checkbox" id="calDay_sun" /> Sunday (Off)</label>
+                  </div>
+                  <div style="font-size:11px; color:var(--text-400); margin-top:6px;">* Unchecked days automatically transition stations to <b>Plant Closed (Weekly Off)</b> and freeze idle alarms.</div>
+                </div>
+
+                <button type="button" class="btn btn-primary" style="width:100%;" id="saveCalendarBtn">Save Calendar &amp; Operating Settings to Cloud</button>
+              </div>
+
+              <!-- Right Card: Declared Company Holidays -->
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">Declared Company Holidays</h3>
+                    <div class="card-sub">Factory-wide holidays where idle timers &amp; alarms are silenced</div>
+                  </div>
+                  <span class="badge badge-rework" id="holidayCountBadge">0 Holidays</span>
+                </div>
+
+                <!-- Quick Presets for Common Holidays -->
+                <div style="margin-bottom:12px;">
+                  <div style="font-size:11px; font-weight:700; color:var(--text-500); margin-bottom:6px;">Quick Presets:</div>
+                  <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                    <button type="button" class="btn btn-sm" style="font-size:11px; padding:3px 7px;" data-holpreset="Christmas Day|2026-12-25">Christmas</button>
+                    <button type="button" class="btn btn-sm" style="font-size:11px; padding:3px 7px;" data-holpreset="New Year Day|2027-01-01">New Year</button>
+                    <button type="button" class="btn btn-sm" style="font-size:11px; padding:3px 7px;" data-holpreset="Pongal / Makar Sankranti|2027-01-14">Pongal</button>
+                    <button type="button" class="btn btn-sm" style="font-size:11px; padding:3px 7px;" data-holpreset="Republic Day|2027-01-26">Republic Day</button>
+                    <button type="button" class="btn btn-sm" style="font-size:11px; padding:3px 7px;" data-holpreset="May Day (Labor Day)|2027-05-01">May Day</button>
+                    <button type="button" class="btn btn-sm" style="font-size:11px; padding:3px 7px;" data-holpreset="Independence Day|2027-08-15">Independence Day</button>
+                    <button type="button" class="btn btn-sm" style="font-size:11px; padding:3px 7px;" data-holpreset="Gandhi Jayanti|2027-10-02">Gandhi Jayanti</button>
+                    <button type="button" class="btn btn-sm" style="font-size:11px; padding:3px 7px;" data-holpreset="Diwali Festival|2027-11-08">Diwali</button>
+                  </div>
+                </div>
+
+                <!-- Add Holiday Input Form -->
+                <div style="display:flex; gap:8px; margin-bottom:12px; align-items:flex-end; flex-wrap:wrap;">
+                  <div style="flex:1; min-width:130px;">
+                    <label class="form-label">Holiday Date</label>
+                    <input type="date" id="holidayDateInput" class="form-input" />
+                  </div>
+                  <div style="flex:1.5; min-width:150px;">
+                    <label class="form-label">Holiday Name</label>
+                    <input type="text" id="holidayNameInput" class="form-input" placeholder="e.g. Annual Plant Maintenance" />
+                  </div>
+                  <button type="button" class="btn btn-primary" id="addHolidayBtn" style="height:36px;">+ Add</button>
+                </div>
+
+                <!-- Holiday List -->
+                <div id="holidayListContainer" style="display:flex; flex-direction:column; gap:8px; max-height:260px; overflow-y:auto;"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUBTAB 4: INACTIVE DATA LOG -->
+          <div class="settings-subpane" id="tabIdleLog">
+            <div class="card">
+              <div class="card-head">
+                <div><h3 class="card-title">Inactive Data Log</h3><div class="card-sub">Shift-start aware, break-excluded, excess-over-limit inactivity history</div></div>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" class="btn btn-sm" id="idleLogRefreshBtn">Refresh</button>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead><tr><th>Station</th><th>Machine</th><th>Limit</th><th>Status</th><th>Last Reading Time</th><th>Excess Idle Duration</th><th>Action</th></tr></thead>
+                  <tbody id="idleLogTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUBTAB 5: MACHINE MASTER -->
+          <div class="settings-subpane" id="tabMachineMaster">
+            <div class="grid-master-split">
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Machine Master</h3></div>
+                <div class="form-group"><label class="form-label">Machine ID / Code</label><input type="text" id="machCode" class="form-input mono" placeholder="01" /></div>
+                <div class="form-group"><label class="form-label">Machine Name</label><input type="text" id="machName" class="form-input" placeholder="CNC Grinder 01" /></div>
+                <div class="form-group"><label class="form-label">Description</label><input type="text" id="machDesc" class="form-input" placeholder="Bay / Department" /></div>
+                <div style="display:flex; gap:8px; margin-top:6px;">
+                  <button type="button" class="btn btn-primary" style="flex:1;" id="machSaveBtn">Save Machine to Cloud</button>
+                  <button type="button" class="btn" id="machResetBtn">Reset</button>
+                </div>
+              </div>
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Saved Machines</h3></div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>Code</th><th>Machine Name</th><th>Description</th><th style="text-align:right;">Actions</th></tr></thead>
+                    <tbody id="machTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUBTAB 7: ITEM MASTER -->
+          <div class="settings-subpane" id="tabItemMaster">
+            <div class="grid-master-split">
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Item Master</h3></div>
+                <div class="form-group"><label class="form-label">Item Code</label><input type="text" id="itemCode" class="form-input mono" placeholder="ITM-001" /></div>
+                <div class="form-group"><label class="form-label">Item Name</label><input type="text" id="itemName" class="form-input" placeholder="Piston Pin Bore" /></div>
+                <div class="form-group"><label class="form-label">Drawing Number</label><input type="text" id="itemDrawing" class="form-input mono" placeholder="DWG-2026-A" /></div>
+                <div class="form-group"><label class="form-label">Revision No</label><input type="text" id="itemRev" class="form-input mono" placeholder="Rev 01" /></div>
+                <div style="display:flex; gap:8px; margin-top:6px;">
+                  <button type="button" class="btn btn-primary" style="flex:1;" id="itemSaveBtn">Save Item to Cloud</button>
+                  <button type="button" class="btn" id="itemResetBtn">Reset</button>
+                </div>
+              </div>
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Saved Items</h3></div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>Code</th><th>Item Name</th><th>Drawing No</th><th>Rev</th><th style="text-align:right;">Actions</th></tr></thead>
+                    <tbody id="itemTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUBTAB 8: OPERATOR MANAGER -->
+          <div class="settings-subpane" id="tabOperatorMaster">
+            <div class="grid-master-split">
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Operator Master</h3></div>
+                <div class="form-group"><label class="form-label">Operator ID</label><input type="text" id="opId" class="form-input mono" placeholder="101" /></div>
+                <div class="form-group"><label class="form-label">Operator Name</label><input type="text" id="opName" class="form-input" placeholder="Operator Full Name" /></div>
+                <div class="form-group"><label class="form-label">Phone</label><input type="tel" id="opPhone" class="form-input" placeholder="Mobile Number" /></div>
+                <div class="form-group"><label class="form-label">Description / Shift</label><input type="text" id="opDesc" class="form-input" placeholder="Department / Shift" /></div>
+                <div style="display:flex; gap:8px; margin-top:6px;">
+                  <button type="button" class="btn btn-primary" style="flex:1;" id="opSaveBtn">Save Operator to Cloud</button>
+                  <button type="button" class="btn" id="opResetBtn">Reset</button>
+                </div>
+              </div>
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Saved Operators</h3></div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>ID</th><th>Name</th><th>Phone</th><th>Description</th><th style="text-align:right;">Actions</th></tr></thead>
+                    <tbody id="opTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUBTAB 10: CUSTOMER MASTER -->
+          <div class="settings-subpane" id="tabCustomerMaster">
+            <div class="grid-master-split">
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Customer Master</h3></div>
+                <div class="form-group"><label class="form-label">Customer Code</label><input type="text" id="custCode" class="form-input mono" placeholder="CUS-01" /></div>
+                <div class="form-group"><label class="form-label">Customer Name</label><input type="text" id="custName" class="form-input" placeholder="Company Name" /></div>
+                <div class="form-row-2">
+                  <div class="form-group"><label class="form-label">Email</label><input type="email" id="custEmail" class="form-input" placeholder="contact@client.com" /></div>
+                  <div class="form-group"><label class="form-label">Phone</label><input type="tel" id="custPhone" class="form-input" placeholder="+91..." /></div>
+                </div>
+                <div class="form-group"><label class="form-label">Description / Address</label><input type="text" id="custDesc" class="form-input" placeholder="Location / Notes" /></div>
+                <div style="display:flex; gap:8px; margin-top:6px;">
+                  <button type="button" class="btn btn-primary" style="flex:1;" id="custSaveBtn">Save Customer to Cloud</button>
+                  <button type="button" class="btn" id="custResetBtn">Reset</button>
+                </div>
+              </div>
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Saved Customers</h3></div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>Code</th><th>Name</th><th>Email</th><th>Phone</th><th>Description</th><th style="text-align:right;">Actions</th></tr></thead>
+                    <tbody id="custTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUBTAB 11: USER ACCESS -->
+          <div class="settings-subpane" id="tabUserAccess">
+            <div class="grid-master-split">
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Authorize Mobile / User</h3></div>
+                <div class="form-group"><label class="form-label">Mobile Number (10 digits)</label><input type="tel" id="uaMobile" class="form-input mono" placeholder="9876543210" /></div>
+                <div class="form-group"><label class="form-label">User Name / Label</label><input type="text" id="uaLabel" class="form-input" placeholder="Supervisor Name" /></div>
+                <div style="display:flex; gap:8px; margin-top:6px;">
+                  <button type="button" class="btn btn-primary" style="flex:1;" id="uaAddBtn">Approve User Access</button>
+                  <button type="button" class="btn" id="uaResetBtn">Reset</button>
+                </div>
+              </div>
+              <div class="card" style="min-width:0; box-sizing:border-box;">
+                <div class="card-head"><h3 class="card-title">Approved Users</h3><span class="badge badge-accept" id="uaCountBadge">0 Approved</span></div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>Mobile</th><th>Name / Label</th><th style="text-align:right;">Actions</th></tr></thead>
+                    <tbody id="uaTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========================================================
+             PAGE 8: ABOUT US (AboutUsPage verbatim from CHERRY_SPC.py)
+             ======================================================== -->
+        <section class="page-view" id="viewAboutUs">
+          <div class="about-hero">
+            <img src="assets/cherry_full_logo.png" alt="Cherry Precision Products" style="height:54px; margin-bottom:14px;" />
+            <h2 style="margin:0 0 8px 0; font-size:24px; font-weight:900;">About Cherry Precision Products</h2>
+            <p style="margin:0 auto; max-width:740px; font-size:13.5px; color:var(--text-600); line-height:1.6;">
+              Manufacturer of Nitrogen Generators, Nitrogen Tyre Inflators, Air Tyre Inflators, Digital Airgauge Measuring Systems &amp; Industrial SPC Automation — Established 2009 at Coimbatore, Tamil Nadu.
+            </p>
+          </div>
+          <div class="about-grid">
+            <div class="card" style="margin-bottom:0;"><h3 class="card-title" style="margin-bottom:8px;">Company Profile</h3><p style="margin:0; font-size:12.5px; color:var(--text-600); line-height:1.65;">Cherry Precision Products was established in 2009 at Coimbatore, Tamil Nadu, engaged in manufacturing and supplying Digital Measuring Air Gauges, Nitrogen Generators, Automatic Tyre Inflators and Automatic Drain Valves backed by NABL-calibrated testing facilities.</p></div>
+            <div class="card" style="margin-bottom:0;"><h3 class="card-title" style="margin-bottom:8px;">Leadership &amp; Vision</h3><p style="margin:0; font-size:12.5px; color:var(--text-600); line-height:1.65;">Under the guidance of Mr. V Suresh, Cherry Precision Products delivers superior, cost-effective, reliable quality instruments designed to reduce manual effort with simple and accurate industrial automation.</p></div>
+            <div class="card" style="margin-bottom:0;"><h3 class="card-title" style="margin-bottom:8px;">Locations &amp; Major Customers</h3><p style="margin:0; font-size:12.5px; color:var(--text-600); line-height:1.65;"><b>HQ:</b> Coimbatore · <b>Branch:</b> Chennai · <b>Dealers:</b> Bangalore, Delhi, Indore &amp; Thrissur.<br/>Trusted by Roots India, Integro Automation, DMW CNC Solutions, Wheels India, Mercedes Benz, IOCL, BPCL, HP &amp; NABL Laboratories.</p></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3 class="card-title">Contact &amp; Service Support</h3></div>
+            <div class="grid-2-col" style="font-size:13px; color:var(--text-700); line-height:1.8;">
+              <div>
+                <b>Address:</b><br />
+                No.10/11-3, KK Nagar, 4th Cross Extension, Bharathi Nagar,<br />
+                Ganapathy, Coimbatore-641006, Tamil Nadu.
+              </div>
+              <div>
+                <b>Mobile:</b> <a href="tel:+919566681283" style="color:inherit; text-decoration:none; font-weight:600;">+91 95666 81283</a>, <a href="tel:+919364502659" style="color:inherit; text-decoration:none; font-weight:600;">+91 93645 02659</a><br />
+                <b>Service Support:</b> <a href="tel:+919566681283" style="color:var(--cherry); font-weight:800; text-decoration:none;">+91 95666 81283</a><br />
+                <b>Email:</b> <a href="mailto:cherryprecision@gmail.com" style="color:inherit; text-decoration:none;">cherryprecision@gmail.com</a> · <b>Web:</b> <a href="https://www.icloudcs.in/Cherryprecision/" target="_blank" rel="noopener noreferrer" style="color:var(--cherry); text-decoration:none; font-weight:700;">https://www.icloudcs.in/Cherryprecision/</a>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========================================================
+             PAGE 9: LOGOUT CONFIRMATION (LogoutPage)
+             ======================================================== -->
+        <section class="page-view" id="viewLogout">
+          <div class="card" style="max-width:480px; margin:48px auto; text-align:center; padding:32px;">
+            <img src="assets/cherry_icon.png" alt="Cherry" style="height:48px; margin-bottom:14px;" />
+            <h2 style="margin:0 0 8px 0; font-size:20px; font-weight:800;">Sign Out of PC Cloud?</h2>
+            <p style="margin:0 0 22px 0; font-size:13px; color:var(--text-500);" id="logoutUserDesc">You are currently signed in.</p>
+            <div style="display:flex; gap:10px; justify-content:center;">
+              <button type="button" class="btn" id="logoutCancelBtn">Cancel</button>
+              <button type="button" class="btn btn-primary" id="logoutConfirmBtn">Sign Out Now</button>
+            </div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- MODERN CHERRY DATE PICKER MODAL -->
+  <div class="modal-overlay" id="pcDateModal">
+    <div class="modal-card date-modal-card">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid #F1F5F9;">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span style="width:34px; height:34px; border-radius:10px; background:linear-gradient(135deg, #FFF1F2 0%, #FFE4E6 100%); border:1px solid #FECDD3; color:var(--cherry); display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+          </span>
+          <div>
+            <div style="font-size:9.5px; font-weight:800; color:var(--cherry); letter-spacing:0.7px; text-transform:uppercase;" id="pcDateEyebrow">FROM DATE</div>
+            <div style="font-size:15px; font-weight:800; color:#0F172A;" id="pcDateTitle">Select Custom Date</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-sm" id="pcDateCloseBtn" style="border-radius:9px; width:30px; height:30px; padding:0; display:inline-flex; align-items:center; justify-content:center;">✕</button>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px;">
+        <button type="button" class="preset-chip" data-pcdatequick="today">Today</button>
+        <button type="button" class="preset-chip" data-pcdatequick="yesterday">Yesterday</button>
+        <button type="button" class="preset-chip" data-pcdatequick="7d">7 Days Ago</button>
+        <button type="button" class="preset-chip" data-pcdatequick="30d">30 Days Ago</button>
+      </div>
+
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; background:#F8FAFC; border:1px solid #E2E8F0; border-radius:12px; padding:5px 6px;">
+        <button type="button" id="pcCalPrevBtn" class="btn btn-sm" style="width:30px; height:30px; padding:0; border-radius:8px; background:#FFFFFF; border:1px solid #E2E8F0; display:inline-flex; align-items:center; justify-content:center;" aria-label="Previous Month">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+        </button>
+        <button type="button" id="pcCalMonthYearBtn" style="flex:1; border:none; background:transparent; font-size:13.5px; font-weight:800; color:#0F172A; cursor:pointer; padding:4px 8px; border-radius:8px; display:inline-flex; align-items:center; justify-content:center; gap:5px;">
+          <span id="pcCalMonthYearLabel">November 2026</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+        </button>
+        <button type="button" id="pcCalNextBtn" class="btn btn-sm" style="width:30px; height:30px; padding:0; border-radius:8px; background:#FFFFFF; border:1px solid #E2E8F0; display:inline-flex; align-items:center; justify-content:center;" aria-label="Next Month">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+        </button>
+      </div>
+
+      <div id="pcCalYmPanel" style="display:none; margin-bottom:12px; padding:10px; background:#F8FAFC; border:1px solid #E2E8F0; border-radius:12px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+          <button type="button" id="pcCalYearPrevBtn" class="btn btn-sm" style="width:28px; height:28px; padding:0; border-radius:8px;">◀</button>
+          <span id="pcCalYearVal" style="font-size:14px; font-weight:800; color:#0F172A; font-family:'JetBrains Mono',monospace;">2026</span>
+          <button type="button" id="pcCalYearNextBtn" class="btn btn-sm" style="width:28px; height:28px; padding:0; border-radius:8px;">▶</button>
+        </div>
+        <div id="pcCalMonthsGrid" style="display:grid; grid-template-columns:repeat(4, 1fr); gap:6px;"></div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(7, 1fr); gap:3px; margin-bottom:6px;">
+        <div style="text-align:center; font-size:10px; font-weight:800; text-transform:uppercase; color:#94A3B8; padding:3px 0;">Su</div>
+        <div style="text-align:center; font-size:10px; font-weight:800; text-transform:uppercase; color:#94A3B8; padding:3px 0;">Mo</div>
+        <div style="text-align:center; font-size:10px; font-weight:800; text-transform:uppercase; color:#94A3B8; padding:3px 0;">Tu</div>
+        <div style="text-align:center; font-size:10px; font-weight:800; text-transform:uppercase; color:#94A3B8; padding:3px 0;">We</div>
+        <div style="text-align:center; font-size:10px; font-weight:800; text-transform:uppercase; color:#94A3B8; padding:3px 0;">Th</div>
+        <div style="text-align:center; font-size:10px; font-weight:800; text-transform:uppercase; color:#94A3B8; padding:3px 0;">Fr</div>
+        <div style="text-align:center; font-size:10px; font-weight:800; text-transform:uppercase; color:#94A3B8; padding:3px 0;">Sa</div>
+      </div>
+
+      <div id="pcCalGrid" style="display:grid; grid-template-columns:repeat(7, 1fr); gap:4px; margin-bottom:14px;"></div>
+
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:12px; border-top:1px solid #F1F5F9;">
+        <button type="button" id="pcDateClearBtn" class="btn" style="height:36px; padding:0 14px; font-size:12px; font-weight:700;">Clear</button>
+        <div style="display:flex; gap:6px;">
+          <button type="button" id="pcDateTodayBtn" class="btn" style="height:36px; padding:0 14px; font-size:12px; font-weight:700; color:var(--cherry); border-color:#FECDD3; background:#FFF1F2;">Today</button>
+          <button type="button" id="pcDateApplyBtn" class="btn btn-primary" style="height:36px; padding:0 18px; font-size:12px; font-weight:700;">Apply</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PURE 24-HOUR TIME PICKER MODAL -->
+  <div class="modal-overlay" id="pcTimeModal">
+    <div class="modal-card time-modal-card">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
+        <div>
+          <div style="font-size:10px; font-weight:800; color:var(--cherry); text-transform:uppercase;" id="pcTimeEyebrow">SELECT TIME</div>
+          <div style="font-size:16px; font-weight:800;">Select Time (24H)</div>
+        </div>
+        <button type="button" class="btn btn-sm" id="pcTimeCloseBtn">✕</button>
+      </div>
+      <div class="time-preview-box">
+        <div class="time-preview-digits" id="pcTimePreview">08:30:00</div>
+        <span class="badge badge-reject">24H</span>
+      </div>
+      <div class="time-quick-grid">
+        <button type="button" class="preset-chip" data-tq="00:00:00">00:00</button>
+        <button type="button" class="preset-chip" data-tq="06:00:00">06:00</button>
+        <button type="button" class="preset-chip" data-tq="08:30:00">08:30</button>
+        <button type="button" class="preset-chip" data-tq="14:00:00">14:00</button>
+        <button type="button" class="preset-chip" data-tq="22:00:00">22:00</button>
+        <button type="button" class="preset-chip" data-tq="NOW">Now</button>
+      </div>
+      <div class="time-steppers" id="pcTimeSteppers">
+        <div class="time-col">
+          <span class="form-label">Hour</span>
+          <button type="button" class="time-step-btn" data-ts="h" data-d="1">▲</button>
+          <input type="number" id="pcTimeH" class="time-num-inp" min="0" max="23" value="08" />
+          <button type="button" class="time-step-btn" data-ts="h" data-d="-1">▼</button>
+        </div>
+        <div class="mono" style="font-size:20px; font-weight:800; color:var(--text-400);">:</div>
+        <div class="time-col">
+          <span class="form-label">Min</span>
+          <button type="button" class="time-step-btn" data-ts="m" data-d="1">▲</button>
+          <input type="number" id="pcTimeM" class="time-num-inp" min="0" max="59" value="30" />
+          <button type="button" class="time-step-btn" data-ts="m" data-d="-1">▼</button>
+        </div>
+        <div class="mono sec-only" style="font-size:20px; font-weight:800; color:var(--text-400);">:</div>
+        <div class="time-col sec-only">
+          <span class="form-label">Sec</span>
+          <button type="button" class="time-step-btn" data-ts="s" data-d="1">▲</button>
+          <input type="number" id="pcTimeS" class="time-num-inp" min="0" max="59" value="00" />
+          <button type="button" class="time-step-btn" data-ts="s" data-d="-1">▼</button>
+        </div>
+      </div>
+      <div style="display:flex; justify-content:space-between; gap:10px;">
+        <button type="button" class="btn" id="pcTimeClearBtn">Clear</button>
+        <button type="button" class="btn btn-primary" id="pcTimeApplyBtn">Apply Time</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- USB ASSIGNMENT POPUP (UsbAssignmentPopup) -->
+  <div class="modal-overlay" id="usbAssignModal">
+    <div class="modal-card">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
+        <div>
+          <h3 class="card-title">Assign Metadata to Imported USB Batch</h3>
+          <div class="card-sub">Map Item, Customer &amp; Machine before uploading to Cloud</div>
+        </div>
+        <button type="button" class="btn btn-sm" id="usbAssignCloseBtn">✕</button>
+      </div>
+      <div class="form-group"><label class="form-label">Item</label><select id="usbAssignItem" class="form-select"></select></div>
+      <div class="form-group"><label class="form-label">Customer</label><select id="usbAssignCustomer" class="form-select"></select></div>
+      <div class="form-group"><label class="form-label">Machine (Override optional)</label><select id="usbAssignMachine" class="form-select"></select></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+        <button type="button" class="btn" id="usbAssignCancelBtn">Cancel</button>
+        <button type="button" class="btn btn-primary" id="usbAssignConfirmBtn">Apply to USB Rows</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SPC EXPAND / FULL SCREEN MODAL -->
+  <div class="modal-overlay" id="spcChartExpandModal">
+    <div class="modal-card spc-fs-modal-card">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding-bottom:12px; border-bottom:1.5px solid var(--border-light);">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span class="badge badge-reject" id="spcFsBadge">EXPANDED VIEW</span>
+          <div>
+            <h3 style="margin:0; font-size:16px; font-weight:900; color:var(--text-900);" id="spcFsTitle">Expanded Chart</h3>
+            <div style="font-size:11.5px; color:var(--text-500); font-weight:600;" id="spcFsSub">--</div>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span class="badge badge-nonop mono" id="spcFsMetaLimits">--</span>
+          <button type="button" class="btn btn-primary btn-sm" id="spcFsCloseBtn">✕ Exit Full Screen</button>
+        </div>
+      </div>
+      <div id="spcFsBody" style="display:flex; flex-direction:column; gap:16px;"></div>
+    </div>
+  </div>
+
+  <!-- ALERT NOTIFICATION CENTER DRAWER -->
+  <div class="drawer-overlay" id="alertDrawerOverlay">
+    <div class="alert-drawer">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
+        <div>
+          <h3 class="card-title">Alert Notification Center</h3>
+          <div class="card-sub" id="alertDrawerSub">Live plant alerts (Reject, Rework &amp; Inactive)</div>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="btn btn-sm" id="alertClearBtn">Clear</button>
+          <button type="button" class="btn btn-sm" id="alertCloseBtn">✕</button>
+        </div>
+      </div>
+      <div id="alertListHost" style="flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:8px;"></div>
+    </div>
+  </div>
+
+  <!-- FULL-SCREEN RUN CHART INSPECTION OVERLAY (CHERRY_SPC.py EXPANDED MODE) -->
+  <div class="rc-fullscreen-overlay" id="runChartFullscreenModal">
+    <div class="rc-fullscreen-shell">
+      <div class="rc-fs-header">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span class="badge badge-ag" id="rcFsAgBadge">AG-01</span>
+          <span class="badge badge-ch" id="rcFsChBadge">CH-01</span>
+          <select id="rcFsAgSel" class="form-select" style="width:112px; height:34px;"></select>
+          <select id="rcFsChSel" class="form-select" style="width:105px; height:34px;"></select>
+          <span class="mono" style="font-size:18px; font-weight:900; color:var(--text-900); margin-left:6px;" id="rcFsLatestVal">--.---- mm</span>
+          <span class="badge badge-accept" id="rcFsStatusBadge">READY</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span style="font-size:12px; font-weight:700; color:var(--text-600);" id="rcFsStationMeta">Machine: -- · Operator: --</span>
+          <button type="button" class="btn btn-primary btn-sm" id="rcFsCloseBtn">✕ Exit Full Screen</button>
+        </div>
+      </div>
+
+      <div class="rc-fs-body">
+        <!-- 1. LARGE TRICOLOR RUN CHART + SCROLLBAR -->
+        <div class="rc-fs-chart-card">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+            <div style="font-size:13px; font-weight:800; color:var(--text-900);">Tricolor Live Run Chart</div>
+            <div class="rc-tricolor-legend">
+              <span class="rc-leg-item"><span class="rc-leg-swatch" style="background:#FFF1F2; border-color:#EF4444;"></span>Reject / High</span>
+              <span class="rc-leg-item"><span class="rc-leg-swatch" style="background:#ECFDF5; border-color:#10B981;"></span>Within Tolerance</span>
+              <span class="rc-leg-item"><span class="rc-leg-swatch" style="background:#FFFBEB; border-color:#EAB308;"></span>Rework / Low</span>
+            </div>
+          </div>
+          <div class="rc-fs-svg-box" id="rcFsSvgBox"></div>
+          <div class="rc-scroll-bar">
+            <button type="button" class="rc-nav-btn" id="rcFsPrevBtn" title="Scroll Left (Older)">◄</button>
+            <input type="range" class="rc-scroll-slider" id="rcFsSlider" min="0" max="0" step="0.05" value="0" />
+            <button type="button" class="rc-nav-btn" id="rcFsNextBtn" title="Scroll Right (Newer)">►</button>
+            <button type="button" class="rc-live-pill is-live" id="rcFsLiveBtn">Live</button>
+            <span class="rc-range-lbl" id="rcFsRangeLbl">0 / 0 pts</span>
+          </div>
+        </div>
+
+        <!-- 2. SPC CAPABILITY STRIP (Cp, Cpk, Pp, Ppk) DIRECTLY BELOW RUN CHART -->
+        <div class="rc-fs-cap-grid">
+          <div class="rc-fs-cap-card">
+            <div class="rc-fs-cap-lbl">Cp (Potential Capability)</div>
+            <div class="rc-fs-cap-val" id="rcFsCp">--</div>
+            <div class="rc-fs-cap-sub" id="rcFsCpSub">Within-subgroup spread</div>
+          </div>
+          <div class="rc-fs-cap-card is-highlight">
+            <div class="rc-fs-cap-lbl">Cpk (Actual Capability)</div>
+            <div class="rc-fs-cap-val" id="rcFsCpk">--</div>
+            <div class="rc-fs-cap-sub" id="rcFsCpkSub">Capability status</div>
+          </div>
+          <div class="rc-fs-cap-card">
+            <div class="rc-fs-cap-lbl">Pp (Overall Performance)</div>
+            <div class="rc-fs-cap-val" id="rcFsPp">--</div>
+            <div class="rc-fs-cap-sub" id="rcFsPpSub">Overall process spread</div>
+          </div>
+          <div class="rc-fs-cap-card is-highlight">
+            <div class="rc-fs-cap-lbl">Ppk (Overall Centering)</div>
+            <div class="rc-fs-cap-val" id="rcFsPpk">--</div>
+            <div class="rc-fs-cap-sub" id="rcFsPpkSub">Overall centering index</div>
+          </div>
+        </div>
+
+        <div class="rc-fs-meta-strip" id="rcFsMetaStrip"></div>
+
+        <!-- 3. CHERRY_SPC.py READING STRIP + READING DETAILS TABLE -->
+        <div class="card" style="margin-bottom:0;">
+          <div class="card-head" style="margin-bottom:10px;">
+            <div>
+              <h3 class="card-title">Visible Window Readings Strip (CHERRY_SPC)</h3>
+              <div class="card-sub">Synchronized directly with the scrolled Run Chart window above</div>
+            </div>
+          </div>
+          <div class="rc-strip-wrap" id="rcFsStripHost"></div>
+        </div>
+
+        <div class="card" style="margin-bottom:0;">
+          <div class="card-head" style="margin-bottom:10px;">
+            <div>
+              <h3 class="card-title">Reading Details Table</h3>
+              <div class="card-sub" id="rcFsDetailSub">Complete measurement breakdown for this station</div>
+            </div>
+          </div>
+          <div class="table-wrap" style="max-height:300px; overflow-y:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>S.No</th><th>Date</th><th>Time</th><th>Reading (mm)</th><th>Drawing (mm)</th><th>Offset / Dev</th><th>Status</th><th>Machine</th><th>Operator</th><th>Component</th><th>Item</th>
+                </tr>
+              </thead>
+              <tbody id="rcFsDetailTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PRINTABLE A4 REPORT AREA -->
+  <div id="printableReportArea"></div>
+  <div id="cherryPrintableReport"></div>
+
+  <!-- TOAST HOST -->
+  <div id="toastHost"></div>
+
+  <script src="js/spc-core.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/firebase-bridge.js"></script>
+</body>
+</html>
