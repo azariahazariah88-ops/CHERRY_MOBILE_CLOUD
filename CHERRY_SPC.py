@@ -8,6 +8,7 @@ import threading
 import datetime
 import sys
 import re
+import html
 import subprocess
 import requests
 from PIL import Image, ImageDraw, ImageOps, ImageEnhance
@@ -115,6 +116,35 @@ def center_toplevel_window(toplevel_win, width, height, parent_win):
     if center_y < 0: center_y = 0
 
     toplevel_win.geometry(f"{width}x{height}+{center_x}+{center_y}")
+
+
+def get_tksheet_selected_rows(sheet):
+    """Return sorted unique selected row indices from a tksheet widget across row/cell/box selections."""
+    indices = set()
+    if sheet is None:
+        return []
+    try:
+        rows = sheet.get_selected_rows(get_cells=False)
+        if rows:
+            indices.update(r for r in rows if isinstance(r, int))
+    except Exception:
+        pass
+    try:
+        cells = sheet.get_selected_cells()
+        if cells:
+            indices.update(item[0] for item in cells if isinstance(item, (tuple, list)) and len(item) >= 1)
+    except Exception:
+        pass
+    if not indices:
+        try:
+            boxes = sheet.get_all_selection_boxes()
+            if boxes:
+                for b in boxes:
+                    for r in range(b.from_r, b.upto_r):
+                        indices.add(r)
+        except Exception:
+            pass
+    return sorted(indices)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2888,25 +2918,38 @@ class CherryApp(ctk.CTk):
         def _on_global_click(event):
             try:
                 w = event.widget
+                try:
+                    if w.winfo_toplevel() != self:
+                        return
+                except Exception:
+                    pass
+                interactive_types = (
+                    ctk.CTkButton, tk.Button, ttk.Button,
+                    ctk.CTkCheckBox, ctk.CTkSwitch,
+                    ctk.CTkOptionMenu, ctk.CTkComboBox, ttk.Combobox,
+                    ttk.Scrollbar, tk.Scrollbar,
+                )
                 for page_attr in ["report_page", "usb_data_page", "usb_page", "live_data_page"]:
                     page = getattr(self, page_attr, None)
                     if page and page.winfo_ismapped():
                         sheet = getattr(page, "sheet", None)
                         if sheet:
-                            # check if click is inside the sheet
+                            # Keep selection intact when clicking inside the sheet or on action buttons/controls
                             curr = w
                             while curr:
-                                if curr == sheet: return
+                                if curr == sheet or isinstance(curr, interactive_types):
+                                    return
                                 try:
                                     curr = curr.master
-                                except:
+                                except Exception:
                                     break
-                            # Clicked outside!
+                            # Clicked outside on non-interactive background
                             sheet.deselect("all")
                             if hasattr(page, "_redraw_highlights"):
                                 page.after(10, page._redraw_highlights)
                         break
-            except Exception: pass
+            except Exception:
+                pass
             
         self.bind("<Button-1>", _on_global_click, add="+")
 
@@ -6551,14 +6594,20 @@ class ComponentSetupPage(ctk.CTkFrame):
                 self.sheet.enable_bindings(("single_select", "row_select", "arrowkeys", "copy", "select_all", "right_click_popup_menu"))
                 extra_bindings = [
                     ("row_select", lambda event=None: self.on_row_select()),
+                    ("cell_select", lambda event=None: self.on_row_select()),
+                    ("drag_select_cells", lambda event=None: self.on_row_select()),
                     ("deselect_all", lambda event=None: self.on_row_select()),
                     ("select_all", lambda event=None: self.on_row_select()),
                     ("drag_select_rows", lambda event=None: self.on_row_select())
                 ]
                 self.sheet.extra_bindings(extra_bindings)
-                self.sheet.bind("<ButtonRelease-1>", lambda e: self.on_row_select())
-                self.sheet.bind("<KeyRelease>", lambda e: self.on_row_select())
-                self.sheet.bind("<Double-1>", lambda e: self._edit_selected())
+                self.sheet.bind("<ButtonRelease-1>", lambda e: self.on_row_select(), add="+")
+                self.sheet.bind("<KeyRelease>", lambda e: self.on_row_select(), add="+")
+                self.sheet.bind("<Double-1>", lambda e: self._edit_selected(), add="+")
+                if hasattr(self.sheet, "MT"):
+                    self.sheet.MT.bind("<ButtonRelease-1>", lambda e: self.on_row_select(), add="+")
+                    self.sheet.MT.bind("<KeyRelease>", lambda e: self.on_row_select(), add="+")
+                    self.sheet.MT.bind("<Double-1>", lambda e: self._edit_selected(), add="+")
             except Exception:
                 pass
 
@@ -6981,15 +7030,9 @@ class ComponentSetupPage(ctk.CTkFrame):
 
     def _get_selected_index(self):
         try:
-            row_idx = None
-            selected = self.sheet.get_selected_rows()
-            if selected:
-                row_idx = next(iter(selected))
-            else:
-                selected_cells = self.sheet.get_selected_cells()
-                if selected_cells:
-                    row_idx = next(iter(selected_cells))[0]
-            if row_idx is not None:
+            sel_rows = get_tksheet_selected_rows(self.sheet)
+            if sel_rows:
+                row_idx = sel_rows[0]
                 data = self.sheet.get_sheet_data()
                 if 0 <= row_idx < len(data):
                     return row_idx
@@ -7022,8 +7065,24 @@ class ComponentSetupPage(ctk.CTkFrame):
             return
 
         try:
-            if air_id in self.comp_map and channel in self.comp_map[air_id] and draw in self.comp_map[air_id][channel]:
-                del self.comp_map[air_id][channel][draw]
+            matched_draw_key = None
+            ch_dict = self.comp_map.get(air_id, {}).get(channel, {})
+            if draw in ch_dict:
+                matched_draw_key = draw
+            else:
+                try:
+                    draw_num = float(draw)
+                    for k_dv in ch_dict.keys():
+                        try:
+                            if abs(float(k_dv) - draw_num) < 1e-6:
+                                matched_draw_key = k_dv
+                                break
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            if matched_draw_key is not None:
+                del self.comp_map[air_id][channel][matched_draw_key]
                 if not self.comp_map[air_id][channel]:
                     del self.comp_map[air_id][channel]
                 if not self.comp_map[air_id]:
@@ -7683,14 +7742,20 @@ class MachineMasterPage(ctk.CTkFrame):
                 self.sheet.enable_bindings(("single_select", "row_select", "arrowkeys", "copy", "select_all", "right_click_popup_menu"))
                 extra_bindings = [
                     ("row_select", lambda event=None: self.on_row_select()),
+                    ("cell_select", lambda event=None: self.on_row_select()),
+                    ("drag_select_cells", lambda event=None: self.on_row_select()),
                     ("deselect_all", lambda event=None: self.on_row_select()),
                     ("select_all", lambda event=None: self.on_row_select()),
                     ("drag_select_rows", lambda event=None: self.on_row_select())
                 ]
                 self.sheet.extra_bindings(extra_bindings)
-                self.sheet.bind("<ButtonRelease-1>", lambda e: self.on_row_select())
-                self.sheet.bind("<KeyRelease>", lambda e: self.on_row_select())
-                self.sheet.bind("<Double-1>", lambda e: self._edit_selected())
+                self.sheet.bind("<ButtonRelease-1>", lambda e: self.on_row_select(), add="+")
+                self.sheet.bind("<KeyRelease>", lambda e: self.on_row_select(), add="+")
+                self.sheet.bind("<Double-1>", lambda e: self._edit_selected(), add="+")
+                if hasattr(self.sheet, "MT"):
+                    self.sheet.MT.bind("<ButtonRelease-1>", lambda e: self.on_row_select(), add="+")
+                    self.sheet.MT.bind("<KeyRelease>", lambda e: self.on_row_select(), add="+")
+                    self.sheet.MT.bind("<Double-1>", lambda e: self._edit_selected(), add="+")
             except Exception:
                 pass
 
@@ -7730,15 +7795,9 @@ class MachineMasterPage(ctk.CTkFrame):
     def _get_selected_index(self):
         try:
             if self.use_tksheet and self.sheet is not None:
-                selected = self.sheet.get_selected_rows()
-                row_idx = None
-                if selected:
-                    row_idx = next(iter(selected))
-                else:
-                    selected_cells = self.sheet.get_selected_cells()
-                    if selected_cells:
-                        row_idx = next(iter(selected_cells))[0]
-                if row_idx is not None:
+                sel_rows = get_tksheet_selected_rows(self.sheet)
+                if sel_rows:
+                    row_idx = sel_rows[0]
                     data = self.sheet.get_sheet_data()
                     if 0 <= row_idx < len(data):
                         # Column 1 is Machine Code when S.No is in Column 0
@@ -8572,13 +8631,19 @@ class ItemMasterPage(ctk.CTkFrame):
                 self.sheet.enable_bindings(("single_select", "row_select", "arrowkeys", "copy", "select_all", "right_click_popup_menu"))
                 extra_bindings = [
                     ("row_select", lambda event=None: self.on_row_select()),
+                    ("cell_select", lambda event=None: self.on_row_select()),
+                    ("drag_select_cells", lambda event=None: self.on_row_select()),
                     ("deselect_all", lambda event=None: self.on_row_select()),
                     ("select_all", lambda event=None: self.on_row_select()),
                     ("drag_select_rows", lambda event=None: self.on_row_select())
                 ]
                 self.sheet.extra_bindings(extra_bindings)
-                self.sheet.bind("<ButtonRelease-1>", lambda e: self.on_row_select())
-                self.sheet.bind("<KeyRelease>", lambda e: self.on_row_select())
+                self.sheet.bind("<ButtonRelease-1>", lambda e: self.on_row_select(), add="+")
+                self.sheet.bind("<KeyRelease>", lambda e: self.on_row_select(), add="+")
+                if hasattr(self.sheet, "MT"):
+                    self.sheet.MT.bind("<ButtonRelease-1>", lambda e: self.on_row_select(), add="+")
+                    self.sheet.MT.bind("<KeyRelease>", lambda e: self.on_row_select(), add="+")
+                    self.sheet.MT.bind("<Double-1>", lambda e: self._edit_selected(), add="+")
             except Exception:
                 pass
 
@@ -8628,15 +8693,9 @@ class ItemMasterPage(ctk.CTkFrame):
     def _get_selected_index(self):
         try:
             if self.use_tksheet and self.sheet is not None:
-                selected = self.sheet.get_selected_rows()
-                row_idx = None
-                if selected:
-                    row_idx = next(iter(selected))
-                else:
-                    selected_cells = self.sheet.get_selected_cells()
-                    if selected_cells:
-                        row_idx = next(iter(selected_cells))[0]
-                if row_idx is not None:
+                sel_rows = get_tksheet_selected_rows(self.sheet)
+                if sel_rows:
+                    row_idx = sel_rows[0]
                     data = self.sheet.get_sheet_data()
                     if 0 <= row_idx < len(data):
                         # Column 1 is Item Code when S.No is present.
@@ -9334,14 +9393,20 @@ class ProcessMasterPage(ctk.CTkFrame):
                 self.sheet.enable_bindings(("single_select", "row_select", "arrowkeys", "copy", "select_all", "right_click_popup_menu"))
                 extra_bindings = [
                     ("row_select", lambda event=None: self.on_row_select()),
+                    ("cell_select", lambda event=None: self.on_row_select()),
+                    ("drag_select_cells", lambda event=None: self.on_row_select()),
                     ("deselect_all", lambda event=None: self.on_row_select()),
                     ("select_all", lambda event=None: self.on_row_select()),
                     ("drag_select_rows", lambda event=None: self.on_row_select())
                 ]
                 self.sheet.extra_bindings(extra_bindings)
-                self.sheet.bind("<ButtonRelease-1>", lambda e: self.on_row_select())
-                self.sheet.bind("<KeyRelease>", lambda e: self.on_row_select())
-                self.sheet.bind("<Double-1>", lambda e: self._edit_selected())
+                self.sheet.bind("<ButtonRelease-1>", lambda e: self.on_row_select(), add="+")
+                self.sheet.bind("<KeyRelease>", lambda e: self.on_row_select(), add="+")
+                self.sheet.bind("<Double-1>", lambda e: self._edit_selected(), add="+")
+                if hasattr(self.sheet, "MT"):
+                    self.sheet.MT.bind("<ButtonRelease-1>", lambda e: self.on_row_select(), add="+")
+                    self.sheet.MT.bind("<KeyRelease>", lambda e: self.on_row_select(), add="+")
+                    self.sheet.MT.bind("<Double-1>", lambda e: self._edit_selected(), add="+")
             except Exception:
                 pass
 
@@ -9380,15 +9445,9 @@ class ProcessMasterPage(ctk.CTkFrame):
     def _get_selected_index(self):
         try:
             if self.use_tksheet and self.sheet is not None:
-                selected = self.sheet.get_selected_rows()
-                row_idx = None
-                if selected:
-                    row_idx = next(iter(selected))
-                else:
-                    selected_cells = self.sheet.get_selected_cells()
-                    if selected_cells:
-                        row_idx = next(iter(selected_cells))[0]
-                if row_idx is not None:
+                sel_rows = get_tksheet_selected_rows(self.sheet)
+                if sel_rows:
+                    row_idx = sel_rows[0]
                     data = self.sheet.get_sheet_data()
                     if 0 <= row_idx < len(data):
                         # Column 1 is Process Code when S.No is in Column 0
@@ -10202,14 +10261,20 @@ class OperatorManagerPage(ctk.CTkFrame):
                 self.sheet.enable_bindings(("single_select", "row_select", "arrowkeys", "copy", "select_all", "right_click_popup_menu"))
                 extra_bindings = [
                     ("row_select", lambda event=None: self.on_row_select()),
+                    ("cell_select", lambda event=None: self.on_row_select()),
+                    ("drag_select_cells", lambda event=None: self.on_row_select()),
                     ("deselect_all", lambda event=None: self.on_row_select()),
                     ("select_all", lambda event=None: self.on_row_select()),
                     ("drag_select_rows", lambda event=None: self.on_row_select())
                 ]
                 self.sheet.extra_bindings(extra_bindings)
-                self.sheet.bind("<ButtonRelease-1>", lambda e: self.on_row_select())
-                self.sheet.bind("<KeyRelease>", lambda e: self.on_row_select())
-                self.sheet.bind("<Double-1>", lambda e: self._edit_selected())
+                self.sheet.bind("<ButtonRelease-1>", lambda e: self.on_row_select(), add="+")
+                self.sheet.bind("<KeyRelease>", lambda e: self.on_row_select(), add="+")
+                self.sheet.bind("<Double-1>", lambda e: self._edit_selected(), add="+")
+                if hasattr(self.sheet, "MT"):
+                    self.sheet.MT.bind("<ButtonRelease-1>", lambda e: self.on_row_select(), add="+")
+                    self.sheet.MT.bind("<KeyRelease>", lambda e: self.on_row_select(), add="+")
+                    self.sheet.MT.bind("<Double-1>", lambda e: self._edit_selected(), add="+")
             except Exception:
                 pass
 
@@ -10297,15 +10362,9 @@ class OperatorManagerPage(ctk.CTkFrame):
     def _get_selected_index(self):
         try:
             if self.use_tksheet and self.sheet is not None:
-                selected = self.sheet.get_selected_rows()
-                row_idx = None
-                if selected:
-                    row_idx = next(iter(selected))
-                else:
-                    selected_cells = self.sheet.get_selected_cells()
-                    if selected_cells:
-                        row_idx = next(iter(selected_cells))[0]
-                if row_idx is not None:
+                sel_rows = get_tksheet_selected_rows(self.sheet)
+                if sel_rows:
+                    row_idx = sel_rows[0]
                     data = self.sheet.get_sheet_data()
                     if 0 <= row_idx < len(data):
                         op_id = self.sheet.get_cell_data(row_idx, 1)
@@ -10966,14 +11025,20 @@ class CustomerMasterPage(ctk.CTkFrame):
                 self.sheet.enable_bindings(("single_select", "row_select", "arrowkeys", "copy", "select_all", "right_click_popup_menu"))
                 extra_bindings = [
                     ("row_select", lambda event=None: self.on_row_select()),
+                    ("cell_select", lambda event=None: self.on_row_select()),
+                    ("drag_select_cells", lambda event=None: self.on_row_select()),
                     ("deselect_all", lambda event=None: self.on_row_select()),
                     ("select_all", lambda event=None: self.on_row_select()),
                     ("drag_select_rows", lambda event=None: self.on_row_select())
                 ]
                 self.sheet.extra_bindings(extra_bindings)
-                self.sheet.bind("<ButtonRelease-1>", lambda e: self.on_row_select())
-                self.sheet.bind("<KeyRelease>", lambda e: self.on_row_select())
-                self.sheet.bind("<Double-1>", lambda e: self._edit_selected())
+                self.sheet.bind("<ButtonRelease-1>", lambda e: self.on_row_select(), add="+")
+                self.sheet.bind("<KeyRelease>", lambda e: self.on_row_select(), add="+")
+                self.sheet.bind("<Double-1>", lambda e: self._edit_selected(), add="+")
+                if hasattr(self.sheet, "MT"):
+                    self.sheet.MT.bind("<ButtonRelease-1>", lambda e: self.on_row_select(), add="+")
+                    self.sheet.MT.bind("<KeyRelease>", lambda e: self.on_row_select(), add="+")
+                    self.sheet.MT.bind("<Double-1>", lambda e: self._edit_selected(), add="+")
             except Exception:
                 pass
 
@@ -11070,15 +11135,9 @@ class CustomerMasterPage(ctk.CTkFrame):
     def _get_selected_index(self):
         try:
             if self.use_tksheet and self.sheet is not None:
-                selected = self.sheet.get_selected_rows()
-                row_idx = None
-                if selected:
-                    row_idx = next(iter(selected))
-                else:
-                    selected_cells = self.sheet.get_selected_cells()
-                    if selected_cells:
-                        row_idx = next(iter(selected_cells))[0]
-                if row_idx is not None:
+                sel_rows = get_tksheet_selected_rows(self.sheet)
+                if sel_rows:
+                    row_idx = sel_rows[0]
                     data = self.sheet.get_sheet_data()
                     if 0 <= row_idx < len(data):
                         code = self.sheet.get_cell_data(row_idx, 1)
@@ -13090,8 +13149,7 @@ class UsbDataPage(ctk.CTkFrame):
             if not getattr(self, "sheet", None): return
             self.sheet.dehighlight_all()
             
-            selected_rows_tuple = self.sheet.get_selected_rows(get_cells=False)
-            selected_rows = set(selected_rows_tuple) if selected_rows_tuple else set()
+            selected_rows = set(get_tksheet_selected_rows(self.sheet))
             
             pass_rows = []; fail_rows = []; rework_rows = []; other_rows = []; sel_rows = []
             
@@ -14082,10 +14140,16 @@ class LiveDataPage(ctk.CTkFrame):
             # Enable bindings
             try:
                 self.sheet.enable_bindings(("single_select", "row_select", "rc_select", "arrowkeys", "column_width_resize", "copy", "select_all", "right_click_popup_menu"))
-                self.sheet.extra_bindings("select_all", self._on_ctrl_a_select_rows)
+                self.sheet.extra_bindings([
+                    ("select_all", self._on_ctrl_a_select_rows),
+                    ("cell_select", self._on_cell_select),
+                    ("row_select", lambda e=None: self.after(30, self._redraw_highlights)),
+                    ("drag_select_rows", lambda e=None: self.after(30, self._redraw_highlights)),
+                    ("drag_select_cells", lambda e=None: self.after(30, self._redraw_highlights)),
+                    ("deselect_all", lambda e=None: self.after(30, self._redraw_highlights)),
+                ])
                 self.sheet.bind("<Control-a>", self._on_ctrl_a_select_rows)
                 self.sheet.bind("<Control-A>", self._on_ctrl_a_select_rows)
-                self.sheet.extra_bindings("cell_select", self._on_cell_select)
                 self.sheet.MT.bind("<Double-Button-1>", self._on_double_click)
             except Exception:
                 pass
@@ -14154,8 +14218,7 @@ class LiveDataPage(ctk.CTkFrame):
             if not getattr(self, "use_tksheet", False) or not getattr(self, "sheet", None): return
             self.sheet.dehighlight_all()
             
-            selected_rows_tuple = self.sheet.get_selected_rows(get_cells=False)
-            selected_rows = set(selected_rows_tuple) if selected_rows_tuple else set()
+            selected_rows = set(get_tksheet_selected_rows(self.sheet))
             
             pass_rows = []; fail_rows = []; rework_rows = []; other_rows = []; sel_rows = []
             e_pass_rows = []; e_fail_rows = []; e_rework_rows = []; e_other_rows = []
@@ -14272,16 +14335,7 @@ class LiveDataPage(ctk.CTkFrame):
     def _get_selected_indices(self):
         indices = set()
         if getattr(self, "use_tksheet", False) and getattr(self, "sheet", None):
-            try:
-                rows = self.sheet.get_selected_rows()
-                if rows:
-                    indices.update(rows)
-                else:
-                    cells = self.sheet.get_selected_cells()
-                    if cells:
-                        indices.update(r for r, c in cells)
-            except Exception:
-                pass
+            indices.update(get_tksheet_selected_rows(self.sheet))
         elif hasattr(self, "table") and self.table:
             try:
                 for item in self.table.selection():
@@ -14948,10 +15002,6 @@ class LiveDataPage(ctk.CTkFrame):
                         self.sheet.highlight_rows([row_idx], bg="#fef3c7", fg="#b45309", redraw=False) # Amber otherwise
 
                 self.sheet.see(row_idx, 0)
-                try:
-                    self.sheet.deselect("all")
-                except Exception:
-                    pass
 
             else:
                 tag = "mismatch" if mismatch else ("evenrow" if self.serial_no % 2 == 0 else "oddrow")
@@ -15708,10 +15758,11 @@ class ReportPage(ctk.CTkFrame):
 
                 ag_ch = f"{f_ag}  /  CH: {f_ch}"
                 lbl_style = ParagraphStyle('lbl', fontName='Helvetica-Bold',
-                                           fontSize=8, textColor=colors.white)
-                val_style = ParagraphStyle('val', fontName='Helvetica', fontSize=8)
-                def L(text): return Paragraph(text, lbl_style)
-                def V(text): return Paragraph(str(text), val_style)
+                                           fontSize=8, leading=10, textColor=colors.white, wordWrap='CJK')
+                val_style = ParagraphStyle('val', fontName='Helvetica',
+                                           fontSize=8, leading=10, wordWrap='CJK')
+                def L(text): return Paragraph(html.escape(str(text or "")), lbl_style)
+                def V(text): return Paragraph(html.escape(str(text or "")), val_style)
 
                 filter_data = [
                     [L("Date Time (from):"), V(f_from),  L("Item:"),     V(f_item),
@@ -15742,19 +15793,37 @@ class ReportPage(ctk.CTkFrame):
                 elements.append(f_table)
                 elements.append(Spacer(1, 5*mm))
 
-                table_data = [header_cols] + rows
-                t_col_w = page_w / 14.0
-                t = Table(table_data, colWidths=[t_col_w]*14, repeatRows=1)
+                cell_hdr_style = ParagraphStyle('tbl_hdr', fontName='Helvetica-Bold',
+                                                fontSize=7.2, leading=9, alignment=1,
+                                                textColor=colors.white, wordWrap='CJK')
+                cell_val_style = ParagraphStyle('tbl_val', fontName='Helvetica',
+                                                fontSize=6.8, leading=8.5, alignment=1,
+                                                textColor=colors.HexColor("#0f172a"), wordWrap='CJK')
+                wrapped_header = [Paragraph(html.escape(str(h or "")), cell_hdr_style) for h in header_cols]
+                wrapped_rows = [
+                    [Paragraph(html.escape(str(cell if cell is not None else "")), cell_val_style) for cell in r]
+                    for r in rows
+                ]
+                table_data = [wrapped_header] + wrapped_rows
+                col_ratios = [0.038, 0.072, 0.068, 0.066, 0.044, 0.068, 0.048, 0.045, 0.064, 0.085, 0.088, 0.112, 0.095, 0.107]
+                data_col_widths = (
+                    [page_w * ratio for ratio in col_ratios]
+                    if len(header_cols) == len(col_ratios)
+                    else [page_w / max(1, len(header_cols))] * len(header_cols)
+                )
+                t = Table(table_data, colWidths=data_col_widths, repeatRows=1)
                 t.setStyle(TableStyle([
                     ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
                     ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                     ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, 0), 8),
-                    ('BOTTOMPADDING', (0, 0), (-1, 0), 6),
-                    ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
-                    ('FONTSIZE', (0, 1), (-1, -1), 7),
-                    ('valign', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 3),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+                    ('TOPPADDING', (0, 0), (-1, 0), 5),
+                    ('BOTTOMPADDING', (0, 0), (-1, 0), 5),
+                    ('GRID', (0, 0), (-1, -1), 0.45, colors.grey),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                     ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.whitesmoke])
                 ]))
                 elements.append(t)
@@ -16676,8 +16745,14 @@ class ReportPage(ctk.CTkFrame):
                 self.sheet.enable_bindings(("single_select", "row_select", "arrowkeys",
                                             "column_width_resize",
                                             "copy", "right_click_popup_menu", "select_all"))
-                self.sheet.extra_bindings("select_all", self._on_ctrl_a_select_rows)
-                self.sheet.extra_bindings("cell_select", self._on_cell_select)
+                self.sheet.extra_bindings([
+                    ("select_all", self._on_ctrl_a_select_rows),
+                    ("cell_select", self._on_cell_select),
+                    ("row_select", lambda e=None: self.after(30, self._redraw_highlights)),
+                    ("drag_select_rows", lambda e=None: self.after(30, self._redraw_highlights)),
+                    ("drag_select_cells", lambda e=None: self.after(30, self._redraw_highlights)),
+                    ("deselect_all", lambda e=None: self.after(30, self._redraw_highlights)),
+                ])
                 
                 # Explicitly bind Ctrl+A to ensure keyboard shortcut works reliably
                 self.sheet.bind("<Control-a>", self._on_ctrl_a_select_rows)
@@ -16748,8 +16823,7 @@ class ReportPage(ctk.CTkFrame):
             if not self.use_tksheet or not getattr(self, "sheet", None): return
             self.sheet.dehighlight_all()
             
-            selected_rows_tuple = self.sheet.get_selected_rows(get_cells=False)
-            selected_rows = set(selected_rows_tuple) if selected_rows_tuple else set()
+            selected_rows = set(get_tksheet_selected_rows(self.sheet))
             
             pass_rows = []; fail_rows = []; rework_rows = []; other_rows = []; sel_rows = []
             e_pass_rows = []; e_fail_rows = []; e_rework_rows = []; e_other_rows = []
@@ -17350,11 +17424,7 @@ class ReportPage(ctk.CTkFrame):
         try:
             vis_indices = set()
             if hasattr(self, "sheet") and self.sheet:
-                rows = self.sheet.get_selected_rows()
-                if rows: vis_indices.update(rows)
-                else:
-                    cells = self.sheet.get_selected_cells()
-                    if cells: vis_indices.update(r for r, c in cells)
+                vis_indices.update(get_tksheet_selected_rows(self.sheet))
             if not vis_indices and hasattr(self, "_selected_card_index") and self._selected_card_index is not None:
                 vis_indices.add(self._selected_card_index)
             results = []
@@ -21144,3 +21214,4 @@ if __name__ == "__main__":
     app.after(2500, _reveal_app)
 
     app.mainloop()
+# pyrefly: ignore[parse-error]

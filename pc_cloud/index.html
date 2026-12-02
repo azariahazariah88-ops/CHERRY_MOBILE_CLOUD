@@ -26,13 +26,13 @@
           <div class="auth-brand-logo-box">
             <img src="assets/cherry_full_logo.png" alt="Cherry Precision" />
           </div>
-          <h2>Cherry SPC<br />PC Cloud Workstation</h2>
-          <p>Unified real-time Statistical Process Control, live multi-gauge run charts, USB data import, and plant-wide cloud masters synced seamlessly with Cherry Mobile Cloud.</p>
+          <h2>Cherry SPC<br />PC Cloud Admin</h2>
+          <p>Admin Workstation for plant-wide SPC oversight, Settings &amp; Masters, General Settings, live multi-gauge run charts, and USB data sync to Mobile User devices.</p>
           <ul class="auth-feature-list">
-            <li><span class="auth-feature-dot"></span>Live 2-way Firebase Cloud sync with Mobile App</li>
+            <li><span class="auth-feature-dot"></span>Admin-Only Plant Control synced to Mobile Users</li>
             <li><span class="auth-feature-dot"></span>Real-time Multi-Channel Run Charts &amp; X̄-R Analysis</li>
             <li><span class="auth-feature-dot"></span>Cherry USB .TXT / .CSV Import &amp; Cloud Upload</li>
-            <li><span class="auth-feature-dot"></span>Complete Masters, Tolerances, Idle &amp; Shift Engine</li>
+            <li><span class="auth-feature-dot"></span>Settings (Masters &amp; Tolerances) &amp; General Settings</li>
           </ul>
         </div>
         <div style="font-size:11px; color:rgba(255,255,255,0.55);">Cherry Precision Products · Coimbatore</div>
@@ -40,8 +40,8 @@
 
       <div class="auth-form-pane">
         <div class="auth-tabs">
-          <button type="button" class="auth-tab-btn active" id="authTabSignIn">Sign In</button>
-          <button type="button" class="auth-tab-btn" id="authTabRegister">New Setup / Register</button>
+          <button type="button" class="auth-tab-btn active" id="authTabSignIn">Admin Sign In</button>
+          <button type="button" class="auth-tab-btn" id="authTabRegister">New Admin Setup</button>
         </div>
 
         <div class="auth-err" id="authErrorBox"></div>
@@ -54,7 +54,12 @@
           </div>
           <div class="form-group">
             <label class="form-label" for="authLoginPass">Password</label>
-            <input type="password" id="authLoginPass" class="form-input" placeholder="Enter password" required />
+            <div class="pw-input-wrap">
+              <input type="password" id="authLoginPass" class="form-input has-eye" placeholder="Enter password" required />
+              <button type="button" class="pw-eye-btn" data-eye-target="authLoginPass" aria-label="Show password" title="Show / Hide Password">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
           </div>
           <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:16px;">
             <span id="authCloudBadge" style="font-size:11.5px; font-weight:700; color:var(--text-500);">Connecting to Cherry SPC Cloud...</span>
@@ -65,18 +70,9 @@
 
         <!-- REGISTER FORM -->
         <form id="authRegisterForm" style="display:none;">
-          <div class="form-row-2">
-            <div class="form-group">
-              <label class="form-label" for="authRegOrg">Organization / Plant</label>
-              <input type="text" id="authRegOrg" class="form-input" placeholder="Cherry Precision Works" required />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="authRegRole">Account Role</label>
-              <select id="authRegRole" class="form-select">
-                <option value="admin">Admin (Full Control)</option>
-                <option value="user">User (View / Reports)</option>
-              </select>
-            </div>
+          <div class="form-group">
+            <label class="form-label" for="authRegOrg">Organization / Plant</label>
+            <input type="text" id="authRegOrg" class="form-input" placeholder="Cherry Precision Works" required />
           </div>
           <div class="form-row-2">
             <div class="form-group">
@@ -95,11 +91,30 @@
           <div class="form-row-2">
             <div class="form-group">
               <label class="form-label" for="authRegPass">Password</label>
-              <input type="password" id="authRegPass" class="form-input" placeholder="Min 6 chars" required />
+              <div class="pw-input-wrap">
+                <input type="password" id="authRegPass" class="form-input has-eye" placeholder="Min 4: A-Z, a-z, 0-9, !@#" required />
+                <button type="button" class="pw-eye-btn" data-eye-target="authRegPass" aria-label="Show password" title="Show / Hide Password">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
             </div>
-            <div class="form-group" id="authRegAdminKeyGroup">
-              <label class="form-label" for="authRegAdminKey">Admin Passkey</label>
-              <input type="password" id="authRegAdminKey" class="form-input" placeholder="cherry@123" />
+            <div class="form-group">
+              <label class="form-label" for="authRegConfirmPass">Confirm Password</label>
+              <div class="pw-input-wrap">
+                <input type="password" id="authRegConfirmPass" class="form-input has-eye" placeholder="Re-enter password" required />
+                <button type="button" class="pw-eye-btn" data-eye-target="authRegConfirmPass" aria-label="Show confirm password" title="Show / Hide Confirm Password">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="form-group" id="authRegAdminKeyGroup">
+            <label class="form-label" for="authRegAdminKey">Admin Passkey</label>
+            <div class="pw-input-wrap">
+              <input type="password" id="authRegAdminKey" class="form-input has-eye" placeholder="cherry@admin" required />
+              <button type="button" class="pw-eye-btn" data-eye-target="authRegAdminKey" aria-label="Show admin passkey" title="Show / Hide Admin Passkey">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
             </div>
           </div>
           <button type="submit" class="btn btn-primary" style="width:100%; height:42px; margin-top:4px;">Create Cloud Account</button>
@@ -126,17 +141,13 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
           <span>Home</span>
         </button>
-        <button type="button" class="nav-btn" data-nav="viewSettings" id="navSettingsBtn">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>Settings</span>
+        <button type="button" class="nav-btn" data-nav="viewLiveData">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Live Data</span>
         </button>
         <button type="button" class="nav-btn" data-nav="viewRunChart">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 9l-5 5-4-4-6 6"/></svg>
           <span>Run Chart</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="viewLiveData">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          <span>Live Data</span>
         </button>
         <button type="button" class="nav-btn" data-nav="viewUsbData">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
@@ -145,6 +156,14 @@
         <button type="button" class="nav-btn" data-nav="viewReports">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
           <span>Report</span>
+        </button>
+        <button type="button" class="nav-btn" data-nav="viewSettings" id="navSettingsBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
+        <button type="button" class="nav-btn" data-nav="viewGeneralSettings" id="navGeneralSettingsBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <span>General Settings</span>
         </button>
         <button type="button" class="nav-btn" data-nav="viewAboutUs">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
@@ -197,7 +216,7 @@
              ======================================================== -->
         <section class="page-view active" id="viewHome">
           <div class="home-hero-grid">
-            <div class="hero-reading-card">
+            <div class="hero-reading-card" id="homeHeroCard">
               <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
                 <div style="display:flex; align-items:center; gap:8px;">
                   <span class="badge badge-ag" id="homeHeroAg">AG-01</span>
@@ -212,6 +231,7 @@
               </div>
               <div style="display:flex; gap:18px; flex-wrap:wrap; font-size:12px; color:var(--text-600); font-weight:600;">
                 <span>Drawing: <b class="mono" id="homeHeroDrawing">--.---- mm</b></span>
+                <span>Offset: <b class="mono" id="homeHeroOffset">+00</b></span>
                 <span>Machine: <b id="homeHeroMachine">--</b></span>
                 <span>Operator: <b id="homeHeroOperator">--</b></span>
                 <span>Item: <b id="homeHeroItem">--</b></span>
@@ -278,13 +298,14 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th style="text-align:center;">Shift</th>
+                    <th style="text-align:center; width:54px;">S.No</th>
+                    <th style="text-align:center; width:56px;">Shift</th>
                     <th style="text-align:center;">Time</th>
                     <th style="text-align:center;">Air Gauge</th>
                     <th style="text-align:center;">Channel</th>
                     <th style="text-align:right;">Reading (mm)</th>
                     <th style="text-align:right;">Drawing (mm)</th>
-                    <th style="text-align:right;">Deviation</th>
+                    <th style="text-align:right;">Offset</th>
                     <th style="text-align:center;">Status</th>
                     <th style="text-align:left;">Machine</th>
                     <th style="text-align:left;">Operator</th>
@@ -341,13 +362,14 @@
               <table class="data-table">
                 <thead>
                   <tr>
+                    <th style="width:54px; text-align:center;">S.No</th>
                     <th style="width:95px; text-align:center;">Date</th>
-                    <th style="width:90px; text-align:center;">Time</th>
+                    <th style="width:130px; text-align:center;">Time / Shift</th>
                     <th style="width:90px; text-align:center;">Air Gauge</th>
                     <th style="width:85px; text-align:center;">Channel</th>
                     <th style="width:115px; text-align:right;">Reading (mm)</th>
                     <th style="width:115px; text-align:right;">Drawing (mm)</th>
-                    <th style="width:100px; text-align:right;">Deviation</th>
+                    <th style="width:100px; text-align:right;">Offset</th>
                     <th style="width:110px; text-align:center;">Status</th>
                     <th style="min-width:110px; text-align:left;">Machine</th>
                     <th style="min-width:110px; text-align:left;">Operator</th>
@@ -435,87 +457,111 @@
              PAGE 5: PRODUCTION REPORTS (ReportPage)
              ======================================================== -->
         <section class="page-view" id="viewReports">
-          <div class="filter-bar">
-            <div class="filter-field" style="min-width:130px;">
-              <label>From Date</label>
-              <button type="button" id="btnRepFromDate" class="btn date-trigger-btn" style="height:36px; justify-content:space-between; font-family:'JetBrains Mono',monospace; font-size:12px; background:#F8FAFC; border:1.5px solid #E2E8F0; border-radius:9px; padding:0 10px; width:100%;">
-                <span id="lblRepFromDate" style="color:var(--text-600); font-weight:600;">All Dates</span>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400); flex-shrink:0;"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-              </button>
-              <input type="hidden" id="repFromDate" value="" />
+          <div class="rep-filter-card">
+            <div class="rep-filter-grid-top">
+              <div class="filter-field">
+                <label>From Date</label>
+                <button type="button" id="btnRepFromDate" class="btn date-trigger-btn rep-trigger-btn">
+                  <span id="lblRepFromDate">All Dates</span>
+                  <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400);"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                </button>
+                <input type="hidden" id="repFromDate" value="" />
+              </div>
+              <div class="filter-field">
+                <label>To Date</label>
+                <button type="button" id="btnRepToDate" class="btn date-trigger-btn rep-trigger-btn">
+                  <span id="lblRepToDate">All Dates</span>
+                  <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400);"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                </button>
+                <input type="hidden" id="repToDate" value="" />
+              </div>
+              <div class="filter-field">
+                <label>From Time (24H)</label>
+                <button type="button" id="btnRepFromTime" class="btn rep-trigger-btn">
+                  <span id="lblRepFromTime">00:00:00</span>
+                  <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400);"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                </button>
+                <input type="hidden" id="repFromTimeVal" value="" />
+              </div>
+              <div class="filter-field">
+                <label>To Time (24H)</label>
+                <button type="button" id="btnRepToTime" class="btn rep-trigger-btn">
+                  <span id="lblRepToTime">23:59:59</span>
+                  <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400);"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                </button>
+                <input type="hidden" id="repToTimeVal" value="" />
+              </div>
+              <div class="filter-field">
+                <label>Air Gauge</label>
+                <select id="repFilterAg" class="form-select" style="height:36px;"></select>
+              </div>
+              <div class="filter-field">
+                <label>Channel</label>
+                <select id="repFilterCh" class="form-select" style="height:36px;"></select>
+              </div>
             </div>
-            <div class="filter-field" style="min-width:130px;">
-              <label>To Date</label>
-              <button type="button" id="btnRepToDate" class="btn date-trigger-btn" style="height:36px; justify-content:space-between; font-family:'JetBrains Mono',monospace; font-size:12px; background:#F8FAFC; border:1.5px solid #E2E8F0; border-radius:9px; padding:0 10px; width:100%;">
-                <span id="lblRepToDate" style="color:var(--text-600); font-weight:600;">All Dates</span>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400); flex-shrink:0;"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-              </button>
-              <input type="hidden" id="repToDate" value="" />
+
+            <div class="rep-filter-grid-bottom">
+              <div class="filter-field">
+                <label>Status</label>
+                <select id="repFilterStatus" class="form-select" style="height:36px;">
+                  <option value="ALL">All Status</option>
+                  <option value="ACCEPTED">Accepted</option>
+                  <option value="REWORK">Rework</option>
+                  <option value="REJECTED">Rejected</option>
+                </select>
+              </div>
+              <div class="filter-field">
+                <label>Customer</label>
+                <select id="repFilterCustomer" class="form-select" style="height:36px;">
+                  <option value="ALL">All Customers</option>
+                </select>
+              </div>
+              <div class="filter-field">
+                <label>Operator</label>
+                <select id="repFilterOperator" class="form-select" style="height:36px;">
+                  <option value="ALL">All Operators</option>
+                </select>
+              </div>
+              <div class="filter-field">
+                <label>Machine</label>
+                <select id="repFilterMachine" class="form-select" style="height:36px;">
+                  <option value="ALL">All Machines</option>
+                </select>
+              </div>
+              <div class="filter-field">
+                <label>Item</label>
+                <select id="repFilterItem" class="form-select" style="height:36px;">
+                  <option value="ALL">All Items</option>
+                </select>
+              </div>
             </div>
-            <div class="filter-field" style="min-width:115px;">
-              <label>From Time (24H)</label>
-              <button type="button" id="btnRepFromTime" class="btn" style="height:36px; justify-content:space-between; font-family:'JetBrains Mono',monospace;">
-                <span id="lblRepFromTime">00:00:00</span><span>🕒</span>
-              </button>
-              <input type="hidden" id="repFromTimeVal" value="" />
-            </div>
-            <div class="filter-field" style="min-width:115px;">
-              <label>To Time (24H)</label>
-              <button type="button" id="btnRepToTime" class="btn" style="height:36px; justify-content:space-between; font-family:'JetBrains Mono',monospace;">
-                <span id="lblRepToTime">23:59:59</span><span>🕒</span>
-              </button>
-              <input type="hidden" id="repToTimeVal" value="" />
-            </div>
-            <div class="filter-field">
-              <label>Air Gauge</label>
-              <select id="repFilterAg" class="form-select" style="height:36px;"></select>
-            </div>
-            <div class="filter-field">
-              <label>Channel</label>
-              <select id="repFilterCh" class="form-select" style="height:36px;"></select>
-            </div>
-            <div class="filter-field">
-              <label>Status</label>
-              <select id="repFilterStatus" class="form-select" style="height:36px;">
-                <option value="ALL">All Status</option>
-                <option value="ACCEPTED">Accepted</option>
-                <option value="REWORK">Rework</option>
-                <option value="REJECTED">Rejected</option>
-              </select>
-            </div>
-            <div class="filter-field">
-              <label>Customer</label>
-              <select id="repFilterCustomer" class="form-select" style="height:36px;">
-                <option value="ALL">All Customers</option>
-              </select>
-            </div>
-            <div class="filter-field">
-              <label>Operator</label>
-              <select id="repFilterOperator" class="form-select" style="height:36px;">
-                <option value="ALL">All Operators</option>
-              </select>
-            </div>
-            <div class="filter-field">
-              <label>Machine</label>
-              <select id="repFilterMachine" class="form-select" style="height:36px;">
-                <option value="ALL">All Machines</option>
-              </select>
-            </div>
-            <div class="filter-field">
-              <label>Item</label>
-              <select id="repFilterItem" class="form-select" style="height:36px;">
-                <option value="ALL">All Items</option>
-              </select>
-            </div>
-            <div class="filter-field" style="flex:1; min-width:150px;">
-              <label>Search</label>
-              <input type="text" id="repSearchInput" class="form-input" style="height:36px;" placeholder="Search all fields..." />
-            </div>
-            <div style="display:flex; gap:6px; align-self:flex-end;">
-              <button type="button" class="btn btn-sm" style="height:36px;" id="repResetFiltersBtn">Reset</button>
-              <button type="button" class="btn btn-sm" style="height:36px;" id="repExportCsvBtn">CSV</button>
-              <button type="button" class="btn btn-sm" style="height:36px;" id="repPrintPdfBtn">PDF</button>
-              <button type="button" class="btn btn-primary btn-sm" style="height:36px;" id="repOpenSpcBtn">📊 SPC Analysis</button>
+
+            <div class="rep-toolbar-row">
+              <div class="rep-search-wrap">
+                <span class="rep-search-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                </span>
+                <input type="text" id="repSearchInput" class="form-input" placeholder="Search readings, item, machine, operator, customer..." />
+              </div>
+              <div class="rep-actions-group">
+                <button type="button" class="btn btn-sm" id="repResetFiltersBtn" title="Reset all filters">
+                  <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
+                  <span>Reset</span>
+                </button>
+                <button type="button" class="btn btn-sm" id="repExportCsvBtn" title="Export shortlisted records to CSV">
+                  <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                  <span>CSV</span>
+                </button>
+                <button type="button" class="btn btn-sm" id="repPrintPdfBtn" title="Export / Print PDF Report">
+                  <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
+                  <span>PDF</span>
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" id="repOpenSpcBtn">
+                  <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+                  <span id="repOpenSpcBtnLbl">SPC Analysis</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -528,10 +574,13 @@
 
           <div class="card" style="padding:0; overflow:hidden;">
             <div class="rep-sel-bar">
-              <span id="repActiveScopeNote">0 shortlisted record(s) · Filter or tick rows, then click 📊 SPC Analysis for detailed math</span>
+              <span id="repActiveScopeNote">0 shortlisted record(s) · Filter or tick rows, then click SPC Analysis for detailed math</span>
               <div style="display:flex; align-items:center; gap:8px;">
                 <button type="button" class="btn btn-sm" id="repClearSelBtn" style="display:none;">Clear Selection</button>
-                <button type="button" class="btn btn-primary btn-sm" id="repInlineSpcBtn">📊 Run SPC Analysis on Shortlisted Data</button>
+                <button type="button" class="btn btn-primary btn-sm" id="repInlineSpcBtn">
+                  <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+                  <span id="repInlineSpcBtnLbl">Run SPC Analysis on Shortlisted Data</span>
+                </button>
               </div>
             </div>
             <div class="table-wrap" style="max-height:380px; overflow-y:auto; border:none; border-radius:0;">
@@ -546,7 +595,7 @@
                     <th style="width:80px; text-align:center;">Channel</th>
                     <th style="width:110px; text-align:right;" class="rep-th-sortable" data-sort="reading" title="Click to sort by Reading">Reading (mm) <span class="sort-icon"></span></th>
                     <th style="width:110px; text-align:right;">Drawing (mm)</th>
-                    <th style="width:100px; text-align:right;" class="rep-th-sortable" data-sort="deviation" title="Click to sort by Deviation">Deviation <span class="sort-icon"></span></th>
+                    <th style="width:100px; text-align:right;" class="rep-th-sortable" data-sort="offset" title="Click to sort by Offset">Offset <span class="sort-icon"></span></th>
                     <th style="width:105px; text-align:center;" class="rep-th-sortable" data-sort="status" title="Click to sort by Status">Status <span class="sort-icon"></span></th>
                     <th style="min-width:105px; text-align:left;" class="rep-th-sortable" data-sort="machine" title="Click to sort by Machine">Machine <span class="sort-icon"></span></th>
                     <th style="min-width:105px; text-align:left;" class="rep-th-sortable" data-sort="operator" title="Click to sort by Operator">Operator <span class="sort-icon"></span></th>
@@ -565,7 +614,10 @@
             <div class="card" style="padding:14px 16px; border-color:var(--cherry-border);">
               <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid var(--border-light);">
                 <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                  <span class="badge badge-reject" style="font-size:11.5px; padding:4px 10px;">📊 INLINE SPC ANALYSIS</span>
+                  <span class="badge badge-reject" style="font-size:11.5px; padding:4px 10px; gap:5px;">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+                    <span>INLINE SPC ANALYSIS</span>
+                  </span>
                   <div>
                     <div style="font-size:15px; font-weight:900; color:var(--text-900);" id="spcRatingHeadline">Process Capability</div>
                     <div style="font-size:11.5px; color:var(--text-500); font-weight:600;" id="spcDatasetSummary">--</div>
@@ -757,25 +809,25 @@
 
             <!-- SUB-TABS: COMPONENT SETTINGS -->
             <div class="settings-tabs-bar settings-subbar" id="subbarComponent" data-cat-bar="catComponent">
-              <button type="button" class="settings-tab-pill active" data-stab="tabComponentSetup">Component Setup</button>
-              <button type="button" class="settings-tab-pill" data-stab="tabMachineMaster">Machine Master</button>
-              <button type="button" class="settings-tab-pill" data-stab="tabItemMaster">Item Master</button>
-              <button type="button" class="settings-tab-pill" data-stab="tabOperatorMaster">Operator Master</button>
+              <button type="button" class="settings-tab-pill active" data-stab="tabItemMaster">Item Master</button>
               <button type="button" class="settings-tab-pill" data-stab="tabCustomerMaster">Customer Master</button>
+              <button type="button" class="settings-tab-pill" data-stab="tabMachineMaster">Machine Master</button>
+              <button type="button" class="settings-tab-pill" data-stab="tabOperatorMaster">Operator Master</button>
+              <button type="button" class="settings-tab-pill" data-stab="tabComponentSetup">Component Setup</button>
             </div>
 
             <!-- SUB-TABS: GENERAL SETTINGS -->
             <div class="settings-tabs-bar settings-subbar" id="subbarGeneral" data-cat-bar="catGeneral" style="display:none;">
               <button type="button" class="settings-tab-pill" data-stab="tabIdleTime">Idle Time &amp; Status</button>
+              <button type="button" class="settings-tab-pill" data-stab="tabIdleLog">Inactive Data Log</button>
               <button type="button" class="settings-tab-pill" data-stab="tabShiftTime">Shift Time &amp; Breaks</button>
               <button type="button" class="settings-tab-pill" data-stab="tabPlantCalendar">Calendar &amp; Holidays</button>
-              <button type="button" class="settings-tab-pill" data-stab="tabIdleLog">Inactive Data Log</button>
               <button type="button" class="settings-tab-pill" data-stab="tabUserAccess">User Access</button>
             </div>
           </div>
 
           <!-- SUBTAB 1: COMPONENT SETUP (ComponentSetupPage + Tolerance Sync) -->
-          <div class="settings-subpane active" id="tabComponentSetup">
+          <div class="settings-subpane" id="tabComponentSetup">
             <div class="grid-master-split">
               <div class="card" style="min-width:0; box-sizing:border-box;">
                 <div class="card-head"><h3 class="card-title">Component &amp; Tolerance Setup</h3></div>
@@ -790,7 +842,7 @@
                   </div>
                 </div>
                 <div class="form-group">
-                  <label class="form-label">Drawing Nominal (mm)</label>
+                  <label class="form-label">Drawing Value (mm)</label>
                   <input type="number" step="0.0001" id="csNominal" class="form-input mono" placeholder="e.g. 25.0000" />
                 </div>
                 <div class="form-group">
@@ -832,18 +884,20 @@
 
               <div class="card" style="min-width:0; max-width:100%;">
                 <div class="card-head">
-                  <div><h3 class="card-title">Configured Air Gauge &amp; Channel Specs</h3><div class="card-sub">Synced live with Mobile App (/cherry_spc_config/tolerances &amp; component_setup)</div></div>
+                  <div><h3 class="card-title">Configured Air Gauge &amp; Channel Specs</h3><div class="card-sub">Synced live with Mobile App</div></div>
                 </div>
+                <div id="csDetectedDrawingsStrip" style="display:none; margin-bottom:10px;"></div>
                 <div class="table-wrap" style="overflow-x:auto; width:100%; max-width:100%;">
                   <table class="data-table cs-specs-table" style="width:100%;">
                     <thead>
                       <tr>
                         <th>Station</th>
                         <th>Type</th>
-                        <th>Nominal</th>
+                        <th>Drawing</th>
                         <th>Tolerance</th>
                         <th>Spec Limits</th>
                         <th>Item</th>
+                        <th>Machine</th>
                         <th>Customer</th>
                         <th style="text-align:right;">Actions</th>
                       </tr>
@@ -1050,20 +1104,171 @@
             </div>
           </div>
 
-          <!-- SUBTAB 4: INACTIVE DATA LOG -->
+          <!-- SUBTAB 4: INACTIVE DATA LOG (Inactivity Report & Cloud History) -->
           <div class="settings-subpane" id="tabIdleLog">
-            <div class="card">
-              <div class="card-head">
-                <div><h3 class="card-title">Inactive Data Log</h3><div class="card-sub">Shift-start aware, break-excluded, excess-over-limit inactivity history</div></div>
-                <div style="display:flex; gap:8px;">
-                  <button type="button" class="btn btn-sm" id="idleLogRefreshBtn">Refresh</button>
+            <div class="rep-filter-card">
+              <div class="rep-filter-grid-top">
+                <div class="filter-field">
+                  <label>From Date</label>
+                  <button type="button" id="btnIdleLogFromDate" class="btn date-trigger-btn rep-trigger-btn">
+                    <span id="lblIdleLogFromDate">Today</span>
+                    <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400);"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                  </button>
+                  <input type="hidden" id="idleLogFromDate" value="" />
+                </div>
+                <div class="filter-field">
+                  <label>To Date</label>
+                  <button type="button" id="btnIdleLogToDate" class="btn date-trigger-btn rep-trigger-btn">
+                    <span id="lblIdleLogToDate">Today</span>
+                    <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400);"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                  </button>
+                  <input type="hidden" id="idleLogToDate" value="" />
+                </div>
+                <div class="filter-field">
+                  <label>Air Gauge</label>
+                  <select id="idleLogFilterAg" class="form-select" style="height:36px;">
+                    <option value="ALL">All Gauges</option>
+                  </select>
+                </div>
+                <div class="filter-field">
+                  <label>Channel</label>
+                  <select id="idleLogFilterCh" class="form-select" style="height:36px;">
+                    <option value="ALL">All Channels</option>
+                  </select>
+                </div>
+                <div class="filter-field">
+                  <label>Shift</label>
+                  <select id="idleLogFilterShift" class="form-select" style="height:36px;">
+                    <option value="ALL">All Shifts</option>
+                  </select>
+                </div>
+                <div class="filter-field">
+                  <label>Event Status</label>
+                  <select id="idleLogFilterStatus" class="form-select" style="height:36px;">
+                    <option value="ALL">All Events</option>
+                    <option value="COMPLETED">Completed Only</option>
+                    <option value="LIVE">Live Ongoing</option>
+                  </select>
                 </div>
               </div>
-              <div class="table-wrap">
+
+              <div class="rep-toolbar-row">
+                <div class="idle-preset-bar">
+                  <span class="idle-preset-lbl">Quick Period</span>
+                  <div class="idle-preset-group" role="group" aria-label="Quick Period Presets">
+                    <button type="button" class="btn btn-sm is-active" data-idlelogpreset="today">Today</button>
+                    <button type="button" class="btn btn-sm" data-idlelogpreset="yesterday">Yesterday</button>
+                    <button type="button" class="btn btn-sm" data-idlelogpreset="7d">Last 7D</button>
+                    <button type="button" class="btn btn-sm" data-idlelogpreset="all">All Days</button>
+                  </div>
+                </div>
+                <div class="rep-actions-group">
+                  <button type="button" class="btn btn-sm" id="idleLogRefreshBtn" title="Refresh inactivity log">
+                    <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+                    <span>Refresh</span>
+                  </button>
+                  <button type="button" class="btn btn-sm" id="idleLogCsvBtn" title="Export inactivity log to CSV">
+                    <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                    <span>CSV</span>
+                  </button>
+                  <button type="button" class="btn btn-sm" id="idleLogPdfBtn" title="Export / Print Inactivity PDF">
+                    <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
+                    <span>PDF</span>
+                  </button>
+                  <button type="button" class="btn btn-primary btn-sm" id="idleLogSaveBtn" title="Sync inactivity history to Cloud">
+                    <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 16 12 12 8 16"></polyline><line x1="12" y1="12" x2="12" y2="21"></line><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"></path></svg>
+                    <span>Save to Cloud</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="kpi-grid-4">
+              <div class="kpi-card" style="background:#FFF1F2; border-color:#FECDD3;">
+                <div class="kpi-lbl" style="color:var(--cherry);">Total Inactive Time</div>
+                <div class="kpi-val mono" style="color:var(--cherry);" id="idleLogKpiTotalTime">0s</div>
+                <div class="kpi-sub" id="idleLogKpiTotalSub">0 incident(s) in range</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-lbl">Inactive AG &amp; CH</div>
+                <div class="kpi-val" id="idleLogKpiAgCh">0 AG · 0 CH</div>
+                <div class="kpi-sub" id="idleLogKpiAgChSub">0 live inactive right now</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-lbl">Inactivity Incidents</div>
+                <div class="kpi-val mono" id="idleLogKpiEvents">0</div>
+                <div class="kpi-sub" id="idleLogKpiEventsSub">0 completed · 0 ongoing</div>
+              </div>
+              <div class="kpi-card" style="background:var(--amber-soft); border-color:var(--amber-border);">
+                <div class="kpi-lbl" style="color:var(--amber);">Longest Single Stop</div>
+                <div class="kpi-val mono" style="color:var(--amber);" id="idleLogKpiLongest">0s</div>
+                <div class="kpi-sub" id="idleLogKpiLongestSub">--</div>
+              </div>
+            </div>
+
+            <div class="card idle-table-card">
+              <div class="idle-card-head">
+                <div>
+                  <h3 class="card-title">Station-Wise Inactivity Summary (AG &amp; CH)</h3>
+                  <div class="card-sub" id="idleLogStationSub">Total inactive time, stop count, and first-to-last stop window per Air Gauge &amp; Channel</div>
+                </div>
+                <span class="badge badge-idle" id="idleLogRangeBadge">Today</span>
+              </div>
+              <div class="table-wrap" style="max-height:260px; overflow-y:auto;">
                 <table class="data-table">
-                  <thead><tr><th>Station</th><th>Machine</th><th>Limit</th><th>Status</th><th>Last Reading Time</th><th>Excess Idle Duration</th><th>Action</th></tr></thead>
+                  <thead>
+                    <tr>
+                      <th>Station</th>
+                      <th>Machine</th>
+                      <th>Limit</th>
+                      <th>Inactive Stops</th>
+                      <th>Total Inactive Time</th>
+                      <th>Longest Stop</th>
+                      <th>Inactive Span (First → Last)</th>
+                      <th>Live Status</th>
+                      <th style="text-align:right;">Focus</th>
+                    </tr>
+                  </thead>
+                  <tbody id="idleLogStationSummaryBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card idle-table-card" style="margin-bottom:0;">
+              <div class="idle-card-head">
+                <div>
+                  <h3 class="card-title">Detailed Inactivity Timeline (From Time → To Time)</h3>
+                  <div class="card-sub" id="idleLogTimelineSub">Shift-start aware, break &amp; holiday excluded, excess-over-limit inactivity intervals stored to Cloud</div>
+                </div>
+                <span class="badge badge-accept" id="idleLogCloudSyncBadge">Cloud History Synced</span>
+              </div>
+              <div class="table-wrap" style="max-height:420px; overflow-y:auto;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Date</th>
+                      <th>Station</th>
+                      <th>Machine</th>
+                      <th>Shift</th>
+                      <th>Limit</th>
+                      <th>Last Reading / Ref</th>
+                      <th>Inactive From</th>
+                      <th>Inactive To</th>
+                      <th>Inactive Duration</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
                   <tbody id="idleLogTableBody"></tbody>
                 </table>
+              </div>
+              <div class="idle-timeline-footer">
+                <div class="live-footer-left">
+                  <span id="idleLogFooterSummary">Showing 0 inactivity period(s)</span>
+                </div>
+                <div class="live-footer-right">
+                  <span class="badge badge-idle" id="idleLogFooterDuration">Total: 0s</span>
+                </div>
               </div>
             </div>
           </div>
@@ -1094,7 +1299,7 @@
           </div>
 
           <!-- SUBTAB 7: ITEM MASTER -->
-          <div class="settings-subpane" id="tabItemMaster">
+          <div class="settings-subpane active" id="tabItemMaster">
             <div class="grid-master-split">
               <div class="card" style="min-width:0; box-sizing:border-box;">
                 <div class="card-head"><h3 class="card-title">Item Master</h3></div>
@@ -1491,11 +1696,10 @@
 
         <div class="rc-fs-meta-strip" id="rcFsMetaStrip"></div>
 
-        <!-- 3. CHERRY_SPC.py READING STRIP + READING DETAILS TABLE -->
+        <!-- 3. READING STRIP + READING DETAILS TABLE -->
         <div class="card" style="margin-bottom:0;">
           <div class="card-head" style="margin-bottom:10px;">
             <div>
-              <h3 class="card-title">Visible Window Readings Strip (CHERRY_SPC)</h3>
               <div class="card-sub">Synchronized directly with the scrolled Run Chart window above</div>
             </div>
           </div>
@@ -1513,7 +1717,7 @@
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>S.No</th><th>Date</th><th>Time</th><th>Reading (mm)</th><th>Drawing (mm)</th><th>Offset / Dev</th><th>Status</th><th>Machine</th><th>Operator</th><th>Component</th><th>Item</th>
+                  <th>S.No</th><th>Date</th><th>Time</th><th>Reading (mm)</th><th>Drawing (mm)</th><th>Offset</th><th>Status</th><th>Machine</th><th>Operator</th><th>Component</th><th>Item</th>
                 </tr>
               </thead>
               <tbody id="rcFsDetailTableBody"></tbody>

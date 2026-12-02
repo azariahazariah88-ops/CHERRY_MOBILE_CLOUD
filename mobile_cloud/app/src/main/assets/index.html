@@ -9605,8 +9605,8 @@
     <div class="auth-card">
       <div class="auth-brand-head">
         <img class="auth-brand-logo" src="cherry_full_logo.png" onerror="this.src='cherry_logo.png'" alt="Cherry Precision Products">
-        <div class="auth-brand-title" id="authBrandTitle">Cherry SPC Cloud</div>
-        <div class="auth-brand-sub" id="authOrgSubtitle">Sign in or set up a new account to continue</div>
+        <div class="auth-brand-title" id="authBrandTitle">Cherry SPC Cloud · Mobile User</div>
+        <div class="auth-brand-sub" id="authOrgSubtitle">User Portal · Sign in with your Admin-approved User account</div>
         <div class="auth-org-pill" id="authKnownOrgPill" style="display:none;"></div>
       </div>
 
@@ -9848,43 +9848,26 @@
           </div>
         </div>
 
-        <!-- STEP 4: ADMIN OR USER ROLE & VERIFICATION -->
+        <!-- STEP 4: USER MOBILE VERIFICATION (MOBILE CLOUD IS USER-ONLY) -->
         <div id="regStep4" style="display:none;">
           <div class="auth-step-head">
-            <div class="auth-step-title">Step 4 · Role &amp; Verification</div>
-            <div class="auth-step-desc">Choose Admin or User to verify access privileges</div>
+            <div class="auth-step-title">Step 4 · User Mobile Verification</div>
+            <div class="auth-step-desc">Mobile Cloud is for User access only. Verify your Admin-approved mobile number (Admin runs on PC Cloud).</div>
           </div>
 
-          <div class="auth-role-grid">
-            <button type="button" class="auth-role-card is-admin is-selected" id="regRoleBtnAdmin">
-              <div class="auth-role-title">🛡️ Admin</div>
-              <div class="auth-role-desc">Full access to Component Settings, General Settings &amp; User Access</div>
+          <div class="auth-role-grid" style="grid-template-columns:1fr;">
+            <button type="button" class="auth-role-card is-user is-selected" id="regRoleBtnUser">
+              <div class="auth-role-title">👤 Authorized Mobile User</div>
+              <div class="auth-role-desc">Live fleet monitor, production reports, alerts &amp; idle time status</div>
             </button>
-            <button type="button" class="auth-role-card is-user" id="regRoleBtnUser">
-              <div class="auth-role-title">👤 User</div>
-              <div class="auth-role-desc">Fleet monitor &amp; Idle Time (Inactive Log + Live Status only)</div>
-            </button>
-          </div>
-
-          <!-- Admin Pass Verification -->
-          <div class="auth-verify-box" id="regAdminVerifyWrap">
-            <div class="auth-field" style="margin-bottom:0;">
-              <label class="auth-label" for="regAdminPass">Admin Pass *</label>
-              <div class="auth-input-wrap">
-                <input type="password" id="regAdminPass" class="auth-input has-eye" placeholder="Enter Admin Pass" autocomplete="off">
-                <button type="button" class="auth-eye-btn" data-eye-target="regAdminPass" aria-label="Show password">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                </button>
-              </div>
-            </div>
           </div>
 
           <!-- User Mobile Verification -->
-          <div class="auth-verify-box" id="regUserVerifyWrap" style="display:none;">
+          <div class="auth-verify-box" id="regUserVerifyWrap">
             <div class="auth-field" style="margin-bottom:0;">
               <label class="auth-label" for="regUserMobile">Registered Mobile Number *</label>
               <input type="tel" id="regUserMobile" class="auth-input" placeholder="e.g. 9876543210" maxlength="20" autocomplete="tel">
-              <div style="font-size:10.5px; color:#64748B; font-weight:600; margin-top:4px;">Access is granted only if Admin saved this mobile number in General Settings → User Access.</div>
+              <div style="font-size:10.5px; color:#64748B; font-weight:600; margin-top:4px;">Access is granted only if PC Admin saved this mobile number in PC Dashboard → General Settings → User Access.</div>
             </div>
           </div>
 
@@ -9892,7 +9875,7 @@
 
           <div class="auth-actions-row">
             <button type="button" class="auth-secondary-btn" id="regStep4BackBtn">← Back</button>
-            <button type="button" class="auth-primary-btn" id="regStep4SubmitBtn">Verify &amp; Enter →</button>
+            <button type="button" class="auth-primary-btn" id="regStep4SubmitBtn">Verify Mobile &amp; Enter →</button>
           </div>
         </div>
       </div>
@@ -9966,7 +9949,7 @@
       </div>
     </button>
 
-    <button class="overall-nav-btn onb-settings" id="openComponentSettingsBtn">
+    <button class="overall-nav-btn onb-settings" id="openComponentSettingsBtn" style="display:none;">
       <div class="onb-left">
         <div class="onb-icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -9986,7 +9969,7 @@
       </div>
     </button>
 
-    <button class="overall-nav-btn onb-general" id="openGeneralSettingsBtn">
+    <button class="overall-nav-btn onb-general" id="openGeneralSettingsBtn" style="display:none;">
       <div class="onb-left">
         <div class="onb-icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -10006,7 +9989,7 @@
       </div>
     </button>
 
-    <button class="overall-nav-btn onb-general" id="openUserIdleBtn" style="display:none;">
+    <button class="overall-nav-btn onb-general" id="openUserIdleBtn">
       <div class="onb-left">
         <div class="onb-icon" style="background:#FEF3C7; color:#D97706;">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -10027,7 +10010,7 @@
       </div>
     </button>
 
-    <button class="overall-nav-btn onb-notifications" id="openUserNotifBtn" style="display:none;">
+    <button class="overall-nav-btn onb-notifications" id="openUserNotifBtn">
       <div class="onb-left">
         <div class="onb-icon" style="background:#FFF1F2; color:var(--cherry);">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -13106,13 +13089,14 @@
       return cherrySha256Hex('CHERRY_SPC_V1::' + normalizeAuthEmail(email) + '::' + String(password || ''));
     }
 
+    // Mobile Cloud is strictly User-only UI (Admin workstation runs on PC Cloud)
     function isAdminAuthUser() {
-      return !!(window.CURRENT_AUTH_USER && window.CURRENT_AUTH_USER.role === 'admin');
+      return false;
     }
     window.isAdminAuthUser = isAdminAuthUser;
 
     function isRestrictedUserRole() {
-      return !!(window.CURRENT_AUTH_USER && window.CURRENT_AUTH_USER.role === 'user');
+      return !!window.CURRENT_AUTH_USER;
     }
     window.isRestrictedUserRole = isRestrictedUserRole;
 
@@ -13257,27 +13241,55 @@
     function mergeCloudConfigData(data) {
       if (!data || typeof data !== 'object') return;
 
-      // 1. Plant-Wide Tolerances (syncs across all admins)
+      // 1. Plant-Wide Tolerances (syncs across all admins, supporting per-drawing setups AG|CH|NOM)
       if (data.tolerances && typeof data.tolerances === 'object') {
-        var tols = data.tolerances;
+        var rawTols = data.tolerances;
+        var tols = {};
+        Object.keys(rawTols).forEach(function (rk) {
+          var nk = String(rk).replace(/^(AG-\d+)[_|](CH-\d+)(?:[_|](\d+(?:[_.]\d+)?))?$/i, function (all, a, c, numRaw) {
+            if (numRaw !== undefined) {
+              var n = parseFloat(String(numRaw).replace('_', '.'));
+              if (!isNaN(n)) return a.toUpperCase() + '|' + c.toUpperCase() + '|' + n.toFixed(4);
+            }
+            return a.toUpperCase() + '|' + c.toUpperCase();
+          });
+          tols[nk] = rawTols[rk];
+        });
         if (!window.TOLERANCE_CONFIG) window.TOLERANCE_CONFIG = {};
         var changedTol = false;
-        Object.keys(tols).forEach(function (k) {
-          var entry = tols[k];
-          if (entry && typeof entry === 'object') {
-            var existing = window.TOLERANCE_CONFIG[k];
-            if (!existing || JSON.stringify(existing) !== JSON.stringify(entry)) {
-              window.TOLERANCE_CONFIG[k] = entry;
-              changedTol = true;
-            }
-          }
-        });
-        Object.keys(window.TOLERANCE_CONFIG).forEach(function (k) {
-          if (k !== 'GLOBAL' && !tols[k]) {
-            delete window.TOLERANCE_CONFIG[k];
+        if (Object.keys(tols).length === 0) {
+          var defaultGlobalTol = {
+            nominal: '25.0000',
+            upperTol: '',
+            lowerTol: '',
+            usl: '',
+            lsl: '',
+            compType: 'HOLE',
+            defined: false
+          };
+          if (Object.keys(window.TOLERANCE_CONFIG).length > 1 ||
+            JSON.stringify(window.TOLERANCE_CONFIG.GLOBAL || {}) !== JSON.stringify(defaultGlobalTol)) {
+            window.TOLERANCE_CONFIG = { GLOBAL: defaultGlobalTol };
             changedTol = true;
           }
-        });
+        } else {
+          Object.keys(tols).forEach(function (k) {
+            var entry = tols[k];
+            if (entry && typeof entry === 'object') {
+              var existing = window.TOLERANCE_CONFIG[k];
+              if (!existing || JSON.stringify(existing) !== JSON.stringify(entry)) {
+                window.TOLERANCE_CONFIG[k] = entry;
+                changedTol = true;
+              }
+            }
+          });
+          Object.keys(window.TOLERANCE_CONFIG).forEach(function (k) {
+            if (k !== 'GLOBAL' && !tols[k]) {
+              delete window.TOLERANCE_CONFIG[k];
+              changedTol = true;
+            }
+          });
+        }
         if (changedTol) {
           try {
             localStorage.setItem('CHERRY_SPC_TOLERANCES', JSON.stringify(window.TOLERANCE_CONFIG));
@@ -13299,20 +13311,44 @@
         var idl = data.idle;
         if (!window.IDLE_CONFIG) window.IDLE_CONFIG = {};
         var changedIdle = false;
-        if (idl.idleMinutes !== undefined && window.IDLE_CONFIG.idleMinutes !== idl.idleMinutes) {
-          window.IDLE_CONFIG.idleMinutes = idl.idleMinutes;
-          changedIdle = true;
-        }
-        if (idl.taktSeconds !== undefined && window.IDLE_CONFIG.taktSeconds !== idl.taktSeconds) {
-          window.IDLE_CONFIG.taktSeconds = idl.taktSeconds;
-          changedIdle = true;
-        }
-        if (idl.alertOnIdle !== undefined) window.IDLE_CONFIG.alertOnIdle = idl.alertOnIdle;
-        if (idl.showIdleBadge !== undefined) window.IDLE_CONFIG.showIdleBadge = idl.showIdleBadge;
-        var nextStations = (idl.stations && typeof idl.stations === 'object') ? idl.stations : {};
-        if (JSON.stringify(window.IDLE_CONFIG.stations || {}) !== JSON.stringify(nextStations)) {
-          window.IDLE_CONFIG.stations = nextStations;
-          changedIdle = true;
+        if (idl.__cleared) {
+          var defIdle = { idleMinutes: 10, taktSeconds: 45, alertOnIdle: true, showIdleBadge: true, stations: {} };
+          if (JSON.stringify(window.IDLE_CONFIG) !== JSON.stringify(defIdle) ||
+            (window.STATION_OP_GRACE_MAP && Object.keys(window.STATION_OP_GRACE_MAP).length > 0)) {
+            window.IDLE_CONFIG = defIdle;
+            window.STATION_OP_GRACE_MAP = {};
+            try { localStorage.setItem('CHERRY_SPC_OPERATIONAL_GRACE', '{}'); } catch (e) {}
+            changedIdle = true;
+          }
+        } else {
+          if (idl.idleMinutes !== undefined && window.IDLE_CONFIG.idleMinutes !== idl.idleMinutes) {
+            window.IDLE_CONFIG.idleMinutes = idl.idleMinutes;
+            changedIdle = true;
+          }
+          if (idl.taktSeconds !== undefined && window.IDLE_CONFIG.taktSeconds !== idl.taktSeconds) {
+            window.IDLE_CONFIG.taktSeconds = idl.taktSeconds;
+            changedIdle = true;
+          }
+          if (idl.alertOnIdle !== undefined) window.IDLE_CONFIG.alertOnIdle = idl.alertOnIdle;
+          if (idl.showIdleBadge !== undefined) window.IDLE_CONFIG.showIdleBadge = idl.showIdleBadge;
+          var nextStations = (idl.stations && typeof idl.stations === 'object') ? idl.stations : {};
+          if (JSON.stringify(window.IDLE_CONFIG.stations || {}) !== JSON.stringify(nextStations)) {
+            window.IDLE_CONFIG.stations = nextStations;
+            changedIdle = true;
+          }
+          if (idl.operationalGrace && typeof idl.operationalGrace === 'object') {
+            window.STATION_OP_GRACE_MAP = window.STATION_OP_GRACE_MAP || {};
+            Object.keys(idl.operationalGrace).forEach(function (gk) {
+              var gv = Number(idl.operationalGrace[gk] || 0);
+              if (gv > (window.STATION_OP_GRACE_MAP[gk] || 0)) {
+                window.STATION_OP_GRACE_MAP[gk] = gv;
+                changedIdle = true;
+              }
+            });
+            try {
+              localStorage.setItem('CHERRY_SPC_OPERATIONAL_GRACE', JSON.stringify(window.STATION_OP_GRACE_MAP));
+            } catch (e) {}
+          }
         }
         if (changedIdle) {
           try {
@@ -13351,11 +13387,23 @@
 
       // 4. Plant-Wide Shift Time & Scheduled Breaks Configuration (syncs across all devices)
       if (data.shift && typeof data.shift === 'object') {
-        var shf = Object.assign({}, data.shift);
-        if (!shf.breaks) {
-          shf.breaks = [];
-        } else if (!Array.isArray(shf.breaks) && typeof shf.breaks === 'object') {
-          shf.breaks = Object.keys(shf.breaks).map(function (k) { return shf.breaks[k]; }).filter(Boolean);
+        var shf;
+        if (data.shift.__cleared) {
+          shf = {
+            preset: '3_shifts',
+            shift1: { name: 'Shift 1 (Morning)', start: '06:00', end: '14:00' },
+            shift2: { name: 'Shift 2 (Evening)', start: '14:00', end: '22:00' },
+            shift3: { name: 'Shift 3 (Night)', start: '22:00', end: '06:00' },
+            handoverAlert: true,
+            breaks: []
+          };
+        } else {
+          shf = Object.assign({}, data.shift);
+          if (!shf.breaks) {
+            shf.breaks = [];
+          } else if (!Array.isArray(shf.breaks) && typeof shf.breaks === 'object') {
+            shf.breaks = Object.keys(shf.breaks).map(function (k) { return shf.breaks[k]; }).filter(Boolean);
+          }
         }
         if (JSON.stringify(window.SHIFT_CONFIG) !== JSON.stringify(shf)) {
           window.SHIFT_CONFIG = shf;
@@ -13404,7 +13452,13 @@
 
       // 7. Plant Operating Calendar & Holidays (syncs across all devices)
       if (data.plant_calendar && typeof data.plant_calendar === 'object') {
-        var cal = Object.assign({}, data.plant_calendar);
+        var cal = data.plant_calendar.__cleared
+          ? {
+              working_days: { mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: false },
+              holidays: [],
+              plant_status_override: { is_closed: false, reason: 'Normal Production' }
+            }
+          : Object.assign({ working_days: { mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: false }, holidays: [], plant_status_override: { is_closed: false, reason: 'Normal Production' } }, data.plant_calendar);
         if (JSON.stringify(window.PLANT_CALENDAR_CONFIG) !== JSON.stringify(cal)) {
           window.PLANT_CALENDAR_CONFIG = cal;
           try {
@@ -13415,6 +13469,25 @@
           if (typeof updatePlantCalendarBanner === 'function') updatePlantCalendarBanner();
           if (typeof renderPlantCalendarTab === 'function' && window._activeGeneralSettingsTab === 'calendar') renderPlantCalendarTab();
           if (window.currentActivePage === 'pageIdleLog' && typeof renderIdleLogPage === 'function') renderIdleLogPage();
+          if (window.currentActivePage === 'pageOverall' && typeof renderOverallPage === 'function') renderOverallPage();
+        }
+      }
+
+      // 8. Cloud Live Station Activity Heartbeat (syncs live arrival time across PC & Mobile)
+      if (data.station_activity && typeof data.station_activity === 'object') {
+        var cloudAct = data.station_activity;
+        window.STATION_ACTIVITY_MAP = window.STATION_ACTIVITY_MAP || {};
+        var changedAct = false;
+        Object.keys(cloudAct).forEach(function (rawK) {
+          var normK = String(rawK).replace(/^(AG-\d+)_(CH-\d+)$/, '$1|$2');
+          var actVal = Number(cloudAct[rawK] || 0);
+          if (actVal > (window.STATION_ACTIVITY_MAP[normK] || 0)) {
+            window.STATION_ACTIVITY_MAP[normK] = actVal;
+            changedAct = true;
+          }
+        });
+        if (changedAct) {
+          if (typeof updateIdleMetricsTally === 'function') updateIdleMetricsTally();
           if (window.currentActivePage === 'pageOverall' && typeof renderOverallPage === 'function') renderOverallPage();
         }
       }
@@ -13738,19 +13811,13 @@
     window.setRegistrationStep = setRegistrationStep;
 
     function selectRegistrationRole(role) {
-      window._regSelectedRole = (role === 'user') ? 'user' : 'admin';
-      var btnAdmin = document.getElementById('regRoleBtnAdmin');
+      window._regSelectedRole = 'user';
       var btnUser = document.getElementById('regRoleBtnUser');
-      var boxAdmin = document.getElementById('regAdminVerifyWrap');
       var boxUser = document.getElementById('regUserVerifyWrap');
       var submitBtn = document.getElementById('regStep4SubmitBtn');
-      if (btnAdmin) btnAdmin.classList.toggle('is-selected', window._regSelectedRole === 'admin');
-      if (btnUser) btnUser.classList.toggle('is-selected', window._regSelectedRole === 'user');
-      if (boxAdmin) boxAdmin.style.display = (window._regSelectedRole === 'admin') ? 'block' : 'none';
-      if (boxUser) boxUser.style.display = (window._regSelectedRole === 'user') ? 'block' : 'none';
-      if (submitBtn) {
-        submitBtn.textContent = (window._regSelectedRole === 'admin') ? 'Verify Admin Pass & Enter →' : 'Verify Mobile & Enter →';
-      }
+      if (btnUser) btnUser.classList.add('is-selected');
+      if (boxUser) boxUser.style.display = 'block';
+      if (submitBtn) submitBtn.textContent = 'Verify Mobile & Enter →';
       setAuthErrorBanner('regStep4Err', '');
     }
     window.selectRegistrationRole = selectRegistrationRole;
@@ -13758,7 +13825,7 @@
     function showAuthGate(mode) {
       window.CURRENT_AUTH_USER = null;
       document.body.classList.add('auth-locked');
-      document.body.classList.remove('auth-user-role');
+      document.body.classList.add('auth-user-role');
       var overlay = document.getElementById('authGateOverlay');
       if (overlay) overlay.classList.remove('is-hidden');
       syncAuthBrandHeaderOrg();
@@ -13775,9 +13842,9 @@
       window.CURRENT_AUTH_USER = {
         email: account.email || '',
         fullName: account.fullName || '',
-        role: (account.role === 'admin') ? 'admin' : 'user',
+        role: 'user',
         mobile: account.mobile || '',
-        orgName: account.orgName || (window.AUTH_ORG_CONFIG && window.AUTH_ORG_CONFIG.companyName) || '',
+        orgName: account.orgName || (window.AUTH_ORG_CONFIG && (window.AUTH_ORG_CONFIG.companyName || window.AUTH_ORG_CONFIG.name)) || '',
         orgAddress: account.orgAddress || (window.AUTH_ORG_CONFIG && window.AUTH_ORG_CONFIG.address) || '',
         _isBuiltInFallback: !!account._isBuiltInFallback
       };
@@ -13785,11 +13852,11 @@
       var overlay = document.getElementById('authGateOverlay');
       if (overlay) overlay.classList.add('is-hidden');
 
-      ['authLoginPassword', 'regCherryId', 'regCherryPass', 'regFullName', 'regEmail', 'regPassword', 'regConfirmPassword', 'regAdminPass', 'regUserMobile'].forEach(function (fid) {
+      ['authLoginPassword', 'regCherryId', 'regCherryPass', 'regFullName', 'regEmail', 'regPassword', 'regConfirmPassword', 'regUserMobile'].forEach(function (fid) {
         var fel = document.getElementById(fid);
         if (fel) fel.value = '';
       });
-      selectRegistrationRole('admin');
+      selectRegistrationRole('user');
       setRegistrationStep(1);
 
       applyAuthRoleAccess();
@@ -13821,47 +13888,35 @@
       var openGenBtn = document.getElementById('openGeneralSettingsBtn');
       var openUserIdleBtn = document.getElementById('openUserIdleBtn');
       var openUserNotifBtn = document.getElementById('openUserNotifBtn');
-      var genPage = document.getElementById('pageGeneralSettings');
-      var genTitle = document.getElementById('generalSettingsHeaderTitle');
-      var genSub = document.getElementById('generalSettingsHeaderSubtitle');
 
+      document.body.classList.add('auth-user-role');
       if (!user) {
         document.body.classList.add('auth-locked');
-        document.body.classList.remove('auth-user-role');
         if (accCard) accCard.style.display = 'none';
         return;
       }
 
-      var isAdmin = (user.role === 'admin');
-      document.body.classList.toggle('auth-user-role', !isAdmin);
-
       if (accCard) accCard.style.display = 'flex';
       if (accName) accName.textContent = user.fullName ? (user.fullName + ' (' + user.email + ')') : user.email;
       if (accOrg) {
-        var orgStr = user.orgName || (window.AUTH_ORG_CONFIG && window.AUTH_ORG_CONFIG.companyName) || 'Cherry SPC Fleet';
-        if (!isAdmin && user.mobile) orgStr += ' · Mob: ' + user.mobile;
+        var orgStr = user.orgName || (window.AUTH_ORG_CONFIG && (window.AUTH_ORG_CONFIG.companyName || window.AUTH_ORG_CONFIG.name)) || 'Cherry SPC Fleet';
+        if (user.mobile) orgStr += ' · Mob: ' + user.mobile;
         accOrg.textContent = orgStr;
       }
       if (accRoleBadge) {
-        accRoleBadge.textContent = isAdmin ? 'ADMIN' : 'USER';
-        accRoleBadge.className = 'menu-role-pill ' + (isAdmin ? 'is-admin' : 'is-user');
+        accRoleBadge.textContent = 'USER';
+        accRoleBadge.className = 'menu-role-pill is-user';
       }
 
-      if (openCompBtn) openCompBtn.style.display = isAdmin ? 'flex' : 'none';
-      if (openGenBtn) openGenBtn.style.display = isAdmin ? 'flex' : 'none';
-      if (openUserIdleBtn) openUserIdleBtn.style.display = isAdmin ? 'none' : 'flex';
-      if (openUserNotifBtn) openUserNotifBtn.style.display = isAdmin ? 'none' : 'flex';
+      if (openCompBtn) openCompBtn.style.display = 'none';
+      if (openGenBtn) openGenBtn.style.display = 'none';
+      if (openUserIdleBtn) openUserIdleBtn.style.display = 'flex';
+      if (openUserNotifBtn) openUserNotifBtn.style.display = 'flex';
 
-      if (isAdmin) {
-        if (genPage) genPage.classList.remove('is-user-idle-only');
-        if (genTitle) genTitle.textContent = 'General Settings';
-        if (genSub) genSub.textContent = 'Idle · Shift · Notifications · Operators · Machines · User Access';
-      } else {
-        if (window.currentActivePage === 'pageComponentSettings') {
-          navigateTo('pageLive');
-        } else if (window.currentActivePage === 'pageGeneralSettings') {
-          openUserIdleTimeView();
-        }
+      if (window.currentActivePage === 'pageComponentSettings') {
+        navigateTo('pageLive');
+      } else if (window.currentActivePage === 'pageGeneralSettings') {
+        openUserIdleTimeView();
       }
     }
     window.applyAuthRoleAccess = applyAuthRoleAccess;
@@ -13908,29 +13963,7 @@
       }
       setAuthErrorBanner('authLoginError', '');
 
-      // 1. Direct Cherry Technician Service Credentials (e.g. CHERRY-SVC-001 / Svc@cherry#579)
-      var techId = validateCherryTechnician(rawEmail, pass);
-      if (techId) {
-        var techAdmin = {
-          email: techId.toLowerCase() + '@cherryprecision.com',
-          fullName: 'Cherry Service Technician (' + techId + ')',
-          role: 'admin',
-          mobile: '',
-          orgName: (window.AUTH_ORG_CONFIG && window.AUTH_ORG_CONFIG.companyName) || 'Cherry Precision Products',
-          orgAddress: (window.AUTH_ORG_CONFIG && window.AUTH_ORG_CONFIG.address) || 'Plant 1',
-          _isBuiltInFallback: true,
-          createdAt: Date.now(),
-          updatedAt: Date.now()
-        };
-        var techKey = encodeFirebaseSafeKey(techAdmin.email);
-        window.AUTH_ACCOUNTS_MAP[techKey] = techAdmin;
-        saveAuthAccountsToLocal();
-        completeAuthSession(techAdmin);
-        if (window.showToast) window.showToast('✅ Authenticated as ' + techId);
-        return;
-      }
-
-      // 2. Seamless transition if user enters Cherry Auth setup credentials on the Sign In form
+      // 1. Seamless transition if user enters Cherry Auth setup credentials on the Sign In form
       if ((email === 'cherry' || rawEmail.toLowerCase() === 'cherry') && (pass === CHERRY_AUTH_PASS || pass === 'cherry@123')) {
         setAuthMode('register');
         var cidInp = document.getElementById('regCherryId');
@@ -13938,29 +13971,6 @@
         if (cidInp) cidInp.value = CHERRY_AUTH_ID;
         if (cpassInp) cpassInp.value = CHERRY_AUTH_PASS;
         setRegistrationStep(2);
-        return;
-      }
-
-      // 3. Direct Admin fallback if user enters built-in factory Admin credentials on Sign In form
-      var isAdminName = (email === 'admin' || email === 'admin@cherryworks.com' || email === 'admin@cherry.com' || rawEmail.toLowerCase() === 'admin' || email === 'cherry' || rawEmail.toLowerCase() === 'cherry');
-      var isAdminPass = (pass === CHERRY_ADMIN_FIXED_PASS || pass === 'cherry@admin' || pass === 'cherry@123' || pass === 'admin' || pass === 'cherry' || pass === '1234');
-      if (isAdminName && isAdminPass) {
-        var existingAdmin = findAccountByEmail('azariah@gmail.com') || findAccountByEmail(email) || findAccountByEmail('admin@cherryworks.com');
-        var accObjAdmin = (existingAdmin && existingAdmin.account) ? Object.assign({}, existingAdmin.account, { _isBuiltInFallback: true }) : {
-          email: 'admin@cherryworks.com',
-          fullName: 'System Administrator',
-          role: 'admin',
-          mobile: '',
-          orgName: (window.AUTH_ORG_CONFIG && window.AUTH_ORG_CONFIG.companyName) || 'Cherry Precision Products',
-          orgAddress: (window.AUTH_ORG_CONFIG && window.AUTH_ORG_CONFIG.address) || 'Plant 1',
-          _isBuiltInFallback: true,
-          createdAt: Date.now(),
-          updatedAt: Date.now()
-        };
-        var accKey = encodeFirebaseSafeKey(accObjAdmin.email);
-        window.AUTH_ACCOUNTS_MAP[accKey] = accObjAdmin;
-        saveAuthAccountsToLocal();
-        completeAuthSession(accObjAdmin);
         return;
       }
 
@@ -13995,22 +14005,20 @@
         var expectedHash = hashAuthPassword(accEmail, pass);
         var passOk = (acc.passwordHash ? (acc.passwordHash === expectedHash) : (acc.password === pass));
 
-        // Master emergency password bypass for admin role
-        if (!passOk && acc.role === 'admin' && (pass === 'cherry@admin' || pass === 'cherry@123' || pass === 'admin' || pass === '1234')) {
-          passOk = true;
-        }
-
         if (!passOk) {
           setAuthErrorBanner('authLoginError', 'Incorrect Password. Please try again or tap "Forgot password?" below.');
           return;
         }
 
-        if (acc.role === 'user') {
-          var allowed = isMobileAuthorizedForUser(acc.mobile);
-          if (!allowed) {
-            setAuthErrorBanner('authLoginError', 'Access Denied: Your mobile number (' + (acc.mobile || '--') + ') is not authorized by Admin in General Settings → User Access.');
-            return;
-          }
+        if (acc.role === 'admin') {
+          setAuthErrorBanner('authLoginError', 'Admin accounts are for PC Cloud Dashboard only. Mobile Cloud is for User access — sign in with an Admin-approved User account.');
+          return;
+        }
+
+        var allowed = isMobileAuthorizedForUser(acc.mobile);
+        if (!allowed) {
+          setAuthErrorBanner('authLoginError', 'Access Denied: Your mobile number (' + (acc.mobile || '--') + ') is not authorized by PC Admin in General Settings → User Access.');
+          return;
         }
         completeAuthSession(acc);
       }).catch(function () {
@@ -14024,12 +14032,13 @@
           var accEmail = acc.email || email;
           var expectedHash = hashAuthPassword(accEmail, pass);
           var passOk = (acc.passwordHash ? (acc.passwordHash === expectedHash) : (acc.password === pass));
-          if (!passOk && acc.role === 'admin' && (pass === 'cherry@admin' || pass === 'cherry@123' || pass === 'admin' || pass === '1234')) {
-            passOk = true;
-          }
           if (passOk) {
-            if (acc.role === 'user' && !isMobileAuthorizedForUser(acc.mobile)) {
-              setAuthErrorBanner('authLoginError', 'Access Denied: Your mobile number (' + (acc.mobile || '--') + ') is not authorized by Admin.');
+            if (acc.role === 'admin') {
+              setAuthErrorBanner('authLoginError', 'Admin accounts are for PC Cloud Dashboard only. Mobile Cloud is for User access.');
+              return;
+            }
+            if (!isMobileAuthorizedForUser(acc.mobile)) {
+              setAuthErrorBanner('authLoginError', 'Access Denied: Your mobile number (' + (acc.mobile || '--') + ') is not authorized by PC Admin.');
               return;
             }
             completeAuthSession(acc);
@@ -14099,7 +14108,7 @@
     window.handleRegStep3Next = handleRegStep3Next;
 
     function handleRegStep4Submit() {
-      var role = (window._regSelectedRole === 'user') ? 'user' : 'admin';
+      var role = 'user';
       var orgName = String((document.getElementById('regOrgName') || {}).value || '').trim();
       var orgAddr = String((document.getElementById('regOrgAddress') || {}).value || '').trim();
       var orgDept = String((document.getElementById('regOrgDept') || {}).value || '').trim();
@@ -14107,50 +14116,7 @@
       var email = normalizeAuthEmail((document.getElementById('regEmail') || {}).value || '');
       var pass = String((document.getElementById('regPassword') || {}).value || '');
 
-      if (role === 'admin') {
-        var adminPass = String((document.getElementById('regAdminPass') || {}).value || '');
-        if (!adminPass) {
-          setAuthErrorBanner('regStep4Err', 'Please enter the Admin Pass to register as Admin.');
-          return;
-        }
-        if (adminPass !== CHERRY_ADMIN_FIXED_PASS) {
-          setAuthErrorBanner('regStep4Err', 'Invalid Admin Pass. Only authorized Admins can access Settings.');
-          return;
-        }
-        setAuthErrorBanner('regStep4Err', '');
-        window._authRegisterGraceUntil = Date.now() + 6000;
-        var accKeyAdmin = encodeFirebaseSafeKey(email);
-        var orgObj = {
-          companyName: orgName,
-          address: orgAddr,
-          dept: orgDept,
-          updatedAt: Date.now(),
-          updatedByEmail: email
-        };
-        var accObjAdmin = {
-          email: email,
-          passwordHash: hashAuthPassword(email, pass),
-          role: 'admin',
-          fullName: fullName,
-          mobile: '',
-          orgName: orgName,
-          orgAddress: orgAddr,
-          createdAt: Date.now(),
-          updatedAt: Date.now()
-        };
-        window.AUTH_ORG_CONFIG = orgObj;
-        saveAuthOrgToLocal();
-        window.AUTH_ACCOUNTS_MAP[accKeyAdmin] = accObjAdmin;
-        saveAuthAccountsToLocal();
-        if (window.CHERRY_AUTH_CLOUD) {
-          if (typeof window.CHERRY_AUTH_CLOUD.writeOrg === 'function') window.CHERRY_AUTH_CLOUD.writeOrg(orgObj);
-          if (typeof window.CHERRY_AUTH_CLOUD.writeAccount === 'function') window.CHERRY_AUTH_CLOUD.writeAccount(accKeyAdmin, accObjAdmin);
-        }
-        completeAuthSession(accObjAdmin);
-        return;
-      }
-
-      // User Role -> Check Mobile Number against Admin's User Access whitelist
+      // Mobile Cloud is User-only -> Check Mobile Number against PC Admin's User Access whitelist
       var rawMob = String((document.getElementById('regUserMobile') || {}).value || '').trim();
       var normMob = normalizeMobileNumber(rawMob);
       if (!normMob || normMob.length < 7) {
@@ -14167,12 +14133,13 @@
         }
         var approved = isMobileAuthorizedForUser(normMob);
         if (!approved) {
-          setAuthErrorBanner('regStep4Err', 'Mobile number (' + normMob + ') is not authorized. Ask an Admin to add your mobile number under General Settings → User Access first.');
+          setAuthErrorBanner('regStep4Err', 'Mobile number (' + normMob + ') is not authorized. Ask PC Admin to add your mobile number under General Settings → User Access first.');
           return;
         }
         window._authRegisterGraceUntil = Date.now() + 6000;
         var accKeyUser = encodeFirebaseSafeKey(email);
         var orgObjU = {
+          name: orgName,
           companyName: orgName,
           address: orgAddr,
           dept: orgDept,
@@ -16334,7 +16301,7 @@
     }
     window.isValidDefinedTolerance = isValidDefinedTolerance;
 
-    function getToleranceFor(ag, ch) {
+    function getToleranceFor(ag, ch, drawingVal) {
       var cfg = window.TOLERANCE_CONFIG || {};
       var agStr = (ag && ag !== "ALL" && ag !== "GLOBAL")
         ? (typeof formatAgId === 'function' ? formatAgId(ag) : String(ag))
@@ -16342,12 +16309,39 @@
       var chStr = (ch && ch !== "ALL" && ch !== "GLOBAL")
         ? (typeof formatChId === 'function' ? formatChId(ch) : String(ch))
         : "";
+      var nomNum = (drawingVal !== undefined && drawingVal !== null && String(drawingVal).trim() !== "")
+        ? parseFloat(drawingVal)
+        : NaN;
 
       if (agStr && chStr) {
+        if (!isNaN(nomNum)) {
+          var exactDrawKey = agStr + '|' + chStr + '|' + nomNum.toFixed(4);
+          if (isValidDefinedTolerance(cfg[exactDrawKey])) return cfg[exactDrawKey];
+          var cfgKeys = Object.keys(cfg);
+          for (var i = 0; i < cfgKeys.length; i++) {
+            var ck = cfgKeys[i];
+            if (ck.indexOf(agStr + '|' + chStr + '|') !== 0) continue;
+            var e = cfg[ck];
+            if (!isValidDefinedTolerance(e)) continue;
+            var eNom = parseFloat(e.nominal !== undefined ? e.nominal : ck.split('|')[2]);
+            if (!isNaN(eNom) && Math.abs(eNom - nomNum) < 0.0002) return e;
+          }
+          var legSpecKey = agStr + '|' + chStr;
+          if (isValidDefinedTolerance(cfg[legSpecKey])) {
+            var legNom = parseFloat(cfg[legSpecKey].nominal);
+            if (isNaN(legNom) || Math.abs(legNom - nomNum) < 0.0002) return cfg[legSpecKey];
+          }
+          if (isValidDefinedTolerance(cfg["GLOBAL"])) return cfg["GLOBAL"];
+          return null;
+        }
         var specificKey = agStr + '|' + chStr;
         if (isValidDefinedTolerance(cfg[specificKey])) return cfg[specificKey];
         var rawSpecificKey = String(ag) + '|' + String(ch);
         if (rawSpecificKey !== specificKey && isValidDefinedTolerance(cfg[rawSpecificKey])) return cfg[rawSpecificKey];
+        var prefKeys = Object.keys(cfg).filter(function (ck) {
+          return ck.indexOf(specificKey + '|') === 0 && isValidDefinedTolerance(cfg[ck]);
+        });
+        if (prefKeys.length > 0) return cfg[prefKeys[prefKeys.length - 1]];
       }
       if (agStr) {
         if (isValidDefinedTolerance(cfg[agStr])) return cfg[agStr];
@@ -16358,11 +16352,11 @@
     }
     window.getToleranceFor = getToleranceFor;
 
-    function classifyMeasurement(reading, ag, ch, fallbackStatus) {
+    function classifyMeasurement(reading, ag, ch, fallbackStatus, drawingVal) {
       var val = parseFloat(reading);
       if (isNaN(val)) return fallbackStatus || "ACCEPTED";
 
-      var tol = getToleranceFor(ag, ch);
+      var tol = getToleranceFor(ag, ch, drawingVal);
       if (!isValidDefinedTolerance(tol)) return fallbackStatus || "ACCEPTED";
 
       var usl = parseFloat(tol.usl);
@@ -17415,7 +17409,7 @@
             : (isReworkAlertType(a.type) || isReworkAlertType(a.status) ? 'REWORK' : 'ACCEPTED'));
         var newStatus = fallbackSt;
         if (window.classifyMeasurement && rd && !isNaN(parseFloat(rd))) {
-          newStatus = window.classifyMeasurement(rd, ag, ch, fallbackSt);
+          newStatus = window.classifyMeasurement(rd, ag, ch, fallbackSt, a.drawing);
         }
         if (match) {
           match.status = newStatus;
@@ -17446,7 +17440,7 @@
 
           var agNorm = formatAgId(m.agId);
           var chNorm = formatChId(m.chId);
-          var s = window.classifyMeasurement ? window.classifyMeasurement(m.reading, agNorm, chNorm, m.status) : (m.status || 'ACCEPTED');
+          var s = window.classifyMeasurement ? window.classifyMeasurement(m.reading, agNorm, chNorm, m.status, m.drawing) : (m.status || 'ACCEPTED');
           m.status = s;
           var isRej = isRejectAlertType(s);
           var isRew = isReworkAlertType(s);
@@ -18411,6 +18405,16 @@
           renderStationOperationalControlCard();
         }
       }
+      if (window.CHERRY_CONFIG_CLOUD && typeof window.CHERRY_CONFIG_CLOUD.writeStationActivity === 'function') {
+        if (!window._mobActSyncTimer) {
+          window._mobActSyncTimer = setTimeout(function () {
+            window._mobActSyncTimer = null;
+            if (window.CHERRY_CONFIG_CLOUD && typeof window.CHERRY_CONFIG_CLOUD.writeStationActivity === 'function') {
+              window.CHERRY_CONFIG_CLOUD.writeStationActivity(window.STATION_ACTIVITY_MAP || {});
+            }
+          }, 2000);
+        }
+      }
     }
     window.markStationActiveNow = markStationActiveNow;
 
@@ -18423,7 +18427,7 @@
       var drStr = (drawing !== undefined && drawing !== null && drawing !== "") ? String(drawing) : "25.0000";
 
       var sUpper = String(status || "").trim().toUpperCase();
-      var evaluatedStatus = classifyMeasurement(rdStr, ag, ch, sUpper);
+      var evaluatedStatus = classifyMeasurement(rdStr, ag, ch, sUpper, drStr);
       if (evaluatedStatus) {
         status = evaluatedStatus;
       } else if (sUpper === "REJECT" || sUpper === "REJECTED" || sUpper === "REJ" || sUpper === "R" || sUpper === "FAIL") {
@@ -18568,6 +18572,17 @@
         if (hadInactive && !window._isBulkLoading) {
           updateAlertCounters();
           renderAlertsDrawer();
+        }
+      }
+
+      if (liveArrival && window.STATION_ACTIVITY_MAP && window.CHERRY_CONFIG_CLOUD && typeof window.CHERRY_CONFIG_CLOUD.writeStationActivity === 'function') {
+        if (!window._mobActSyncTimer) {
+          window._mobActSyncTimer = setTimeout(function () {
+            window._mobActSyncTimer = null;
+            if (window.CHERRY_CONFIG_CLOUD && typeof window.CHERRY_CONFIG_CLOUD.writeStationActivity === 'function') {
+              window.CHERRY_CONFIG_CLOUD.writeStationActivity(window.STATION_ACTIVITY_MAP || {});
+            }
+          }, 2000);
         }
       }
 
@@ -26163,7 +26178,7 @@
       if (window.ALL_MEASUREMENTS) {
         window.ALL_MEASUREMENTS.forEach(function (m) {
           if (m.reading && !isNaN(parseFloat(m.reading))) {
-            m.status = classifyMeasurement(m.reading, m.agId, m.chId, m.status);
+            m.status = classifyMeasurement(m.reading, m.agId, m.chId, m.status, m.drawing);
           }
         });
       }
@@ -26174,12 +26189,12 @@
             Object.keys(gObj.channels).forEach(function (chKey) {
               var cObj = gObj.channels[chKey];
               if (cObj.reading && !isNaN(parseFloat(cObj.reading))) {
-                cObj.status = classifyMeasurement(cObj.reading, agKey, chKey, cObj.status);
+                cObj.status = classifyMeasurement(cObj.reading, agKey, chKey, cObj.status, cObj.drawing);
               }
               if (cObj.history) {
                 cObj.history.forEach(function (h) {
                   if (h.reading && !isNaN(parseFloat(h.reading))) {
-                    h.status = classifyMeasurement(h.reading, agKey, chKey, h.status);
+                    h.status = classifyMeasurement(h.reading, agKey, chKey, h.status, h.drawing);
                   }
                 });
               }
@@ -28185,112 +28200,94 @@
               handleCloudConfigWriteError('Plant Calendar', e);
               return Promise.resolve();
             }
+          },
+          writeStationActivity: (actMap) => {
+            try {
+              return set(ref(db, 'cherry_spc_config/station_activity'), sanitizeForFirebase(actMap)).catch(() => {});
+            } catch (e) {
+              return Promise.resolve();
+            }
           }
         };
       }
 
-      // Real-time synchronization for plant-wide settings
-      let initialCloudTolerancesLoaded = false;
+      // Real-time synchronization for plant-wide settings (authoritative even when cleared/null)
       onValue(ref(db, 'cherry_spc_config/tolerances'), (snap) => {
         try {
           if (window.CHERRY_CONFIG_CLOUD && !window.CHERRY_CONFIG_CLOUD._isFirebaseConfigCloud) return;
           const val = (snap && snap.exists()) ? snap.val() : null;
-          if (!initialCloudTolerancesLoaded) {
-            initialCloudTolerancesLoaded = true;
-            if (!val) return;
-          }
-          if (val && window.mergeCloudConfigData) {
-            window.mergeCloudConfigData({ tolerances: val });
+          if (window.mergeCloudConfigData) {
+            window.mergeCloudConfigData({ tolerances: (val && typeof val === 'object') ? val : {} });
           }
         } catch (e) {}
       });
 
-      let initialCloudIdleLoaded = false;
       onValue(ref(db, 'cherry_spc_config/idle'), (snap) => {
         try {
           if (window.CHERRY_CONFIG_CLOUD && !window.CHERRY_CONFIG_CLOUD._isFirebaseConfigCloud) return;
           const val = (snap && snap.exists()) ? snap.val() : null;
-          if (!initialCloudIdleLoaded) {
-            initialCloudIdleLoaded = true;
-            if (!val) return;
-          }
-          if (val && window.mergeCloudConfigData) {
-            window.mergeCloudConfigData({ idle: val });
+          if (window.mergeCloudConfigData) {
+            window.mergeCloudConfigData({ idle: (val && typeof val === 'object') ? val : { __cleared: true } });
           }
         } catch (e) {}
       });
 
-      let initialCloudStationStatusLoaded = false;
       onValue(ref(db, 'cherry_spc_config/station_status'), (snap) => {
         try {
           if (window.CHERRY_CONFIG_CLOUD && !window.CHERRY_CONFIG_CLOUD._isFirebaseConfigCloud) return;
           const val = (snap && snap.exists()) ? snap.val() : null;
-          if (!initialCloudStationStatusLoaded) {
-            initialCloudStationStatusLoaded = true;
-            if (!val) return;
-          }
           if (window.mergeCloudConfigData) {
-            window.mergeCloudConfigData({ station_status: val || {} });
+            window.mergeCloudConfigData({ station_status: (val && typeof val === 'object') ? val : {} });
           }
         } catch (e) {}
       });
 
-      let initialCloudShiftLoaded = false;
       onValue(ref(db, 'cherry_spc_config/shift'), (snap) => {
         try {
           if (window.CHERRY_CONFIG_CLOUD && !window.CHERRY_CONFIG_CLOUD._isFirebaseConfigCloud) return;
           const val = (snap && snap.exists()) ? snap.val() : null;
-          if (!initialCloudShiftLoaded) {
-            initialCloudShiftLoaded = true;
-            if (!val) return;
-          }
-          if (val && window.mergeCloudConfigData) {
-            window.mergeCloudConfigData({ shift: val });
+          if (window.mergeCloudConfigData) {
+            window.mergeCloudConfigData({ shift: (val && typeof val === 'object') ? val : { __cleared: true } });
           }
         } catch (e) {}
       });
 
-      let initialCloudOperatorsLoaded = false;
       onValue(ref(db, 'cherry_spc_config/operators'), (snap) => {
         try {
           if (window.CHERRY_CONFIG_CLOUD && !window.CHERRY_CONFIG_CLOUD._isFirebaseConfigCloud) return;
           const val = (snap && snap.exists()) ? snap.val() : null;
-          if (!initialCloudOperatorsLoaded) {
-            initialCloudOperatorsLoaded = true;
-            if (!val) return;
-          }
           if (window.mergeCloudConfigData) {
-            window.mergeCloudConfigData({ operators: val || {} });
+            window.mergeCloudConfigData({ operators: (val && typeof val === 'object') ? val : {} });
           }
         } catch (e) {}
       });
 
-      let initialCloudMachinesLoaded = false;
       onValue(ref(db, 'cherry_spc_config/machines'), (snap) => {
         try {
           if (window.CHERRY_CONFIG_CLOUD && !window.CHERRY_CONFIG_CLOUD._isFirebaseConfigCloud) return;
           const val = (snap && snap.exists()) ? snap.val() : null;
-          if (!initialCloudMachinesLoaded) {
-            initialCloudMachinesLoaded = true;
-            if (!val) return;
-          }
           if (window.mergeCloudConfigData) {
-            window.mergeCloudConfigData({ machines: val || {} });
+            window.mergeCloudConfigData({ machines: (val && typeof val === 'object') ? val : {} });
           }
         } catch (e) {}
       });
 
-      let initialCloudPlantCalendarLoaded = false;
       onValue(ref(db, 'cherry_spc_config/plant_calendar'), (snap) => {
         try {
           if (window.CHERRY_CONFIG_CLOUD && !window.CHERRY_CONFIG_CLOUD._isFirebaseConfigCloud) return;
           const val = (snap && snap.exists()) ? snap.val() : null;
-          if (!initialCloudPlantCalendarLoaded) {
-            initialCloudPlantCalendarLoaded = true;
-            if (!val) return;
-          }
           if (window.mergeCloudConfigData) {
-            window.mergeCloudConfigData({ plant_calendar: val || {} });
+            window.mergeCloudConfigData({ plant_calendar: (val && typeof val === 'object') ? val : { __cleared: true } });
+          }
+        } catch (e) {}
+      });
+
+      onValue(ref(db, 'cherry_spc_config/station_activity'), (snap) => {
+        try {
+          if (window.CHERRY_CONFIG_CLOUD && !window.CHERRY_CONFIG_CLOUD._isFirebaseConfigCloud) return;
+          const val = (snap && snap.exists()) ? snap.val() : null;
+          if (window.mergeCloudConfigData) {
+            window.mergeCloudConfigData({ station_activity: (val && typeof val === 'object') ? val : {} });
           }
         } catch (e) {}
       });
@@ -28379,7 +28376,7 @@
           const rv = d.reading_val !== undefined ? Number(d.reading_val).toFixed(4) : (d.reading_str || d.reading || "--.----");
           const dv = d.drawing_val !== undefined ? Number(d.drawing_val).toFixed(4) : (d.drawing_str || d.drawing || "--.----");
           const rawSt = (d.status || "ACCEPTED").toUpperCase();
-          const st = window.classifyMeasurement ? window.classifyMeasurement(rv, ag, ch, rawSt) : rawSt;
+          const st = window.classifyMeasurement ? window.classifyMeasurement(rv, ag, ch, rawSt, dv) : rawSt;
           const cnc = d.machine_id || d.cnc_id || "--";
           const comp = d.component_id || d.comp_id || "--";
           const time = d.time || "--:--:--";
@@ -28440,7 +28437,7 @@
           const rawType = (a.alert_type || a.status || "ALERT").toUpperCase();
           const normalizedRaw = (rawType === 'REJECT' || rawType === 'REJECTED') ? 'REJECTED' : rawType;
           const evaluatedStatus = (window.classifyMeasurement && !isNaN(parseFloat(reading)))
-            ? window.classifyMeasurement(reading, ag, ch, normalizedRaw)
+            ? window.classifyMeasurement(reading, ag, ch, normalizedRaw, drawing)
             : normalizedRaw;
           const type = (evaluatedStatus === 'REJECTED' || evaluatedStatus === 'REJECT')
             ? 'REJECT'
@@ -28514,6 +28511,24 @@
         try {
           const d = snap.val();
           if (!d) {
+            if (initialMeasurementsLoaded) {
+              if (Array.isArray(window.ALL_MEASUREMENTS)) window.ALL_MEASUREMENTS.length = 0;
+              if (window.DYNAMIC_FLEET && typeof window.DYNAMIC_FLEET === 'object') {
+                Object.keys(window.DYNAMIC_FLEET).forEach((k) => delete window.DYNAMIC_FLEET[k]);
+              }
+              if (window.STATION_ACTIVITY_MAP && typeof window.STATION_ACTIVITY_MAP === 'object') {
+                Object.keys(window.STATION_ACTIVITY_MAP).forEach((k) => delete window.STATION_ACTIVITY_MAP[k]);
+              }
+              if (window.updateLiveHeroCard) window.updateLiveHeroCard();
+              if (window.updateLiveTallies) window.updateLiveTallies();
+              if (window.renderLiveFeed) window.renderLiveFeed();
+              if (window.updateIdleMetricsTally) window.updateIdleMetricsTally();
+              if (window.updateAlertCounters) window.updateAlertCounters();
+              if (window.renderAlertsDrawer) window.renderAlertsDrawer();
+              if (window.currentActivePage === "pageOverall" && window.renderOverallPage) window.renderOverallPage();
+              if (window.currentActivePage === "pageDetail" && window.renderDetailPage) window.renderDetailPage();
+              if (window.currentActivePage === "pageReports" && window.renderReportsPage) window.renderReportsPage();
+            }
             initialMeasurementsLoaded = true;
             prevNewestSnapKey = null;
             prevSnapKeys = new Set();
@@ -28581,7 +28596,7 @@
             const rv = r.reading_val !== undefined ? Number(r.reading_val).toFixed(4) : (r.reading_str || r.reading || "--");
             const dv = r.drawing_val !== undefined ? Number(r.drawing_val).toFixed(4) : (r.drawing_str || r.drawing || "25.0000");
             const rawSt = (r.status || "ACCEPTED").toUpperCase();
-            const st = window.classifyMeasurement ? window.classifyMeasurement(rv, ag, ch, rawSt) : rawSt;
+            const st = window.classifyMeasurement ? window.classifyMeasurement(rv, ag, ch, rawSt, dv) : rawSt;
             const cnc = r.machine_id || r.cnc_id || "--";
             const comp = r.component_id || r.comp_id || "PART";
             const time = r.time || "";

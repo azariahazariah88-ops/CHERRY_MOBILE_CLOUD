@@ -56,6 +56,22 @@
     return `${s}s`;
   }
 
+  function formatDurationFull(ms) {
+    const totalSec = Math.max(0, Math.floor((ms || 0) / 1000));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`;
+    if (m > 0) return `${m}m ${String(s).padStart(2, "0")}s`;
+    return `${s}s`;
+  }
+
+  function formatTimeHms(ms) {
+    if (!ms || isNaN(ms)) return "--:--:--";
+    const dt = new Date(ms);
+    return `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}:${String(dt.getSeconds()).padStart(2, "0")}`;
+  }
+
   function parseHmToMin(hm) {
     const parts = String(hm || "00:00").split(":");
     const h = Math.max(0, Math.min(23, parseInt(parts[0], 10) || 0));
@@ -111,7 +127,7 @@
 
     // CSV support
     if (ext === "csv") {
-      const lines = String(fileText || "").split(/\r?\n/).filter((l) => l.trim());
+      const lines = String(fileText || "").replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim());
       if (lines.length < 2) return rows;
       const headers = lines[0].split(",").map((h) => h.replace(/^"|"$/g, "").trim().toLowerCase());
       const findCol = (names) => headers.findIndex((h) => names.some((n) => h.includes(n)));
@@ -131,7 +147,13 @@
 
       for (let i = 1; i < lines.length; i++) {
         const cols = lines[i].match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)|(?<=,)(?=,)|^$/g) || lines[i].split(",");
-        const getVal = (idx) => (idx >= 0 && idx < cols.length) ? cols[idx].replace(/^"|"$/g, "").trim() : "";
+        const getVal = (idx) => {
+          if (idx < 0 || idx >= cols.length) return "";
+          let s = cols[idx].replace(/^"|"$/g, "").replace(/""/g, '"').trim();
+          const mEq = s.match(/^="(.*)"$/);
+          if (mEq) s = mEq[1];
+          return s.trim();
+        };
         const rd = parseFloat(getVal(iRead));
         if (isNaN(rd)) continue;
         rows.push({
@@ -514,11 +536,39 @@
     };
   }
 
-  function evaluateStationIdle(lastMs, nowMs, limitMins, shiftCfg, isNonOp, calendarCfg) {
-    if (isNonOp) return { isIdle: false, onBreak: false, offShift: false, nonOp: true, isClosed: false, idleMs: 0, limitMins };
+  function getLatestBreakEndMs(fromMs, toMs, shiftCfg) {
+    if (!toMs || toMs <= (fromMs || 0)) return 0;
+    const breaks = (shiftCfg && Array.isArray(shiftCfg.breaks)) ? shiftCfg.breaks : [];
+    if (breaks.length === 0) return 0;
+    let latestEnd = 0;
+    const startDay = new Date(fromMs || toMs);
+    startDay.setHours(0, 0, 0, 0);
+    startDay.setDate(startDay.getDate() - 1);
+    const endDay = new Date(toMs);
+    endDay.setHours(0, 0, 0, 0);
+
+    for (let d = new Date(startDay); d <= endDay; d.setDate(d.getDate() + 1)) {
+      for (const b of breaks) {
+        if (!b || !b.start || !b.end || b.start === b.end) continue;
+        const sMin = parseHmToMin(b.start);
+        const eMin = parseHmToMin(b.end);
+        const bStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(sMin / 60), sMin % 60, 0, 0).getTime();
+        let bEnd = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(eMin / 60), eMin % 60, 0, 0).getTime();
+        if (bEnd <= bStart) bEnd += 24 * 3600 * 1000;
+        if (bEnd <= toMs && bEnd > (fromMs || 0) && bEnd > latestEnd) {
+          latestEnd = bEnd;
+        }
+      }
+    }
+    return latestEnd;
+  }
+
+  function evaluateStationIdle(lastMs, nowMs, limitMins, shiftCfg, isNonOp, calendarCfg, graceMs) {
+    const refNow = nowMs || Date.now();
+    if (isNonOp) return { isIdle: false, onBreak: false, offShift: false, nonOp: true, isClosed: false, idleMs: 0, rawElapsedMs: 0, limitMins };
 
     // Calendar check: Weekly Off, Holiday, or Admin Plant Closed
-    const calStatus = getPlantCalendarStatus(nowMs, calendarCfg);
+    const calStatus = getPlantCalendarStatus(refNow, calendarCfg);
     if (calStatus.isClosed) {
       return {
         isIdle: false,
@@ -529,20 +579,36 @@
         closeReason: calStatus.reason,
         closeType: calStatus.type,
         idleMs: 0,
+        rawElapsedMs: 0,
         limitMins
       };
     }
 
-    const shState = getActiveShiftAt(nowMs, shiftCfg);
-    if (!shState.active) return { isIdle: false, onBreak: false, offShift: true, nonOp: false, isClosed: false, idleMs: 0, limitMins };
-    const brkState = getActiveBreakAt(nowMs, shiftCfg);
-    if (brkState.onBreak) return { isIdle: false, onBreak: true, breakName: brkState.breakItem.name, offShift: false, nonOp: false, isClosed: false, idleMs: 0, limitMins };
+    const shState = getActiveShiftAt(refNow, shiftCfg);
+    if (!shState.active) return { isIdle: false, onBreak: false, offShift: true, nonOp: false, isClosed: false, idleMs: 0, rawElapsedMs: 0, limitMins };
+    const brkState = getActiveBreakAt(refNow, shiftCfg);
+    if (brkState.onBreak) return { isIdle: false, onBreak: true, breakName: brkState.breakItem.name, offShift: false, nonOp: false, isClosed: false, idleMs: 0, rawElapsedMs: 0, limitMins };
 
-    const effectiveStart = Math.max(lastMs || shState.shiftStartMs, shState.shiftStartMs);
-    const activeElapsedMs = subtractBreakMs(effectiveStart, nowMs, shiftCfg);
+    // Restart timer at 0m 0s whenever a new shift, new day, break end, or Non-Op->Op resume occurs
+    const dtNow = new Date(refNow);
+    const dayStartMs = new Date(dtNow.getFullYear(), dtNow.getMonth(), dtNow.getDate(), 0, 0, 0, 0).getTime();
+    const latestBreakEndMs = getLatestBreakEndMs(shState.shiftStartMs || dayStartMs, refNow, shiftCfg);
+    const blockStartMs = Math.max(shState.shiftStartMs || 0, latestBreakEndMs || 0, dayStartMs);
+    const effectiveStart = Math.max(lastMs || 0, graceMs || 0, blockStartMs);
+    const activeElapsedMs = Math.max(0, refNow - effectiveStart);
     const limitMs = Math.max(1, limitMins || 10) * 60000;
     if (activeElapsedMs < limitMs) {
-      return { isIdle: false, onBreak: false, offShift: false, nonOp: false, isClosed: false, idleMs: 0, rawElapsedMs: activeElapsedMs, limitMins };
+      return {
+        isIdle: false,
+        onBreak: false,
+        offShift: false,
+        nonOp: false,
+        isClosed: false,
+        idleMs: 0,
+        rawElapsedMs: activeElapsedMs,
+        effectiveStartMs: effectiveStart,
+        limitMins
+      };
     }
     // Excess-over-limit: e.g. 11:40 + 3m limit -> at 11:45 idle = 2m
     const excessIdleMs = activeElapsedMs - limitMs;
@@ -553,17 +619,431 @@
       nonOp: false,
       isClosed: false,
       idleMs: excessIdleMs,
-      idleStartMs: nowMs - excessIdleMs,
+      rawElapsedMs: activeElapsedMs,
+      effectiveStartMs: effectiveStart,
+      idleStartMs: effectiveStart + limitMs,
       limitMins
     };
   }
 
-  function getTodayShiftBuckets(measurements, shiftCfg, todayIso) {
-    const iso = todayIso || getTodayIso();
-    const shifts = getActiveShifts(shiftCfg).map((sh, i) => ({
+  function splitWindowByBreaks(winStartMs, winEndMs, shiftCfg) {
+    if (!winEndMs || winEndMs <= winStartMs) return [];
+    const breaks = (shiftCfg && Array.isArray(shiftCfg.breaks)) ? shiftCfg.breaks : [];
+    if (breaks.length === 0) return [{ startMs: winStartMs, endMs: winEndMs }];
+
+    const intervals = [];
+    const startDay = new Date(winStartMs);
+    startDay.setHours(0, 0, 0, 0);
+    startDay.setDate(startDay.getDate() - 1);
+    const endDay = new Date(winEndMs);
+    endDay.setHours(0, 0, 0, 0);
+
+    for (let d = new Date(startDay); d <= endDay; d.setDate(d.getDate() + 1)) {
+      for (const b of breaks) {
+        if (!b || !b.start || !b.end || b.start === b.end) continue;
+        const sMin = parseHmToMin(b.start);
+        const eMin = parseHmToMin(b.end);
+        const bStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(sMin / 60), sMin % 60, 0, 0).getTime();
+        let bEnd = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(eMin / 60), eMin % 60, 0, 0).getTime();
+        if (bEnd <= bStart) bEnd += 24 * 3600 * 1000;
+        const ovS = Math.max(winStartMs, bStart);
+        const ovE = Math.min(winEndMs, bEnd);
+        if (ovE > ovS) intervals.push({ startMs: ovS, endMs: ovE });
+      }
+    }
+    if (intervals.length === 0) return [{ startMs: winStartMs, endMs: winEndMs }];
+
+    intervals.sort((a, b) => a.startMs - b.startMs);
+    const merged = [intervals[0]];
+    for (let i = 1; i < intervals.length; i++) {
+      const prev = merged[merged.length - 1];
+      if (intervals[i].startMs <= prev.endMs) {
+        prev.endMs = Math.max(prev.endMs, intervals[i].endMs);
+      } else {
+        merged.push(intervals[i]);
+      }
+    }
+
+    const out = [];
+    let cur = winStartMs;
+    for (const br of merged) {
+      if (br.startMs > cur) out.push({ startMs: cur, endMs: br.startMs });
+      cur = Math.max(cur, br.endMs);
+    }
+    if (cur < winEndMs) out.push({ startMs: cur, endMs: winEndMs });
+    return out;
+  }
+
+  function isCalendarClosedForIso(dayIso, calendarCfg, todayIso) {
+    const cfg = calendarCfg || {};
+    if (dayIso === todayIso && cfg.plant_status_override && cfg.plant_status_override.is_closed === true) {
+      return { isClosed: true, reason: cfg.plant_status_override.reason || "Plant Closed" };
+    }
+    const [yy, mm, dd] = dayIso.split("-").map((v) => parseInt(v, 10) || 0);
+    const dt = new Date(yy, mm - 1, dd, 12, 0, 0, 0);
+    const dayKeys = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+    const workingDays = cfg.working_days || { mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: false };
+    if (workingDays[dayKeys[dt.getDay()]] === false) {
+      return { isClosed: true, reason: "Weekly Off" };
+    }
+    const holidays = Array.isArray(cfg.holidays) ? cfg.holidays : [];
+    const matchedHol = holidays.find((h) => h && h.date === dayIso);
+    if (matchedHol) {
+      return { isClosed: true, reason: matchedHol.name || "Holiday" };
+    }
+    return { isClosed: false, reason: "" };
+  }
+
+  function computeHistoricalIdleReport(opts) {
+    const o = opts || {};
+    const nowMs = o.nowMs || Date.now();
+    const todayIso = getTodayIso(nowMs);
+    const shiftCfg = o.shiftCfg;
+    const calendarCfg = o.calendarCfg;
+    const measurements = Array.isArray(o.measurements) ? o.measurements : [];
+    const stationList = Array.isArray(o.stationList) ? o.stationList : [];
+    const storedLogsByDate = (o.storedLogsByDate && typeof o.storedLogsByDate === "object") ? o.storedLogsByDate : {};
+
+    // Collect available date bounds
+    const allDates = new Set();
+    allDates.add(todayIso);
+    measurements.forEach((m) => { if (m && m.dateIso) allDates.add(m.dateIso); });
+    Object.keys(storedLogsByDate).forEach((d) => { if (/^\d{4}-\d{2}-\d{2}$/.test(d)) allDates.add(d); });
+    const sortedKnown = Array.from(allDates).sort();
+
+    let fromIso = (o.fromIso && /^\d{4}-\d{2}-\d{2}$/.test(o.fromIso)) ? o.fromIso : (sortedKnown[0] || todayIso);
+    let toIso = (o.toIso && /^\d{4}-\d{2}-\d{2}$/.test(o.toIso)) ? o.toIso : todayIso;
+    if (toIso > todayIso) toIso = todayIso;
+    if (fromIso > toIso) fromIso = toIso;
+
+    // Enumerate dates in [fromIso, toIso] (cap safely at 90 days)
+    const dayIsos = [];
+    {
+      const [fy, fm, fd] = fromIso.split("-").map((v) => parseInt(v, 10) || 0);
+      const [ty, tm, td] = toIso.split("-").map((v) => parseInt(v, 10) || 0);
+      const curD = new Date(fy, fm - 1, fd, 0, 0, 0, 0);
+      const endD = new Date(ty, tm - 1, td, 0, 0, 0, 0);
+      let guard = 0;
+      while (curD <= endD && guard < 92) {
+        const dIso = getTodayIso(curD.getTime());
+        if (dIso <= todayIso) dayIsos.push(dIso);
+        curD.setDate(curD.getDate() + 1);
+        guard++;
+      }
+    }
+
+    const stationMap = {};
+    stationList.forEach((st) => {
+      if (!st || !st.ag || !st.ch) return;
+      stationMap[`${st.ag}|${st.ch}`] = st;
+    });
+
+    // Index parsed readings with timestamps once
+    const measWithTs = [];
+    for (let i = 0; i < measurements.length; i++) {
+      const m = measurements[i];
+      if (!m) continue;
+      const ag = formatAgId(m.agId || m.airgauge_id);
+      const ch = formatChId(m.chId || m.channel_no);
+      const ts = m.ts || parseRecordMs(m.date, m.time, m.timestamp);
+      if (!ts || isNaN(ts)) continue;
+      measWithTs.push({
+        stKey: `${ag}|${ch}`,
+        ag,
+        ch,
+        ts,
+        machine_id: m.machine_id || ""
+      });
+    }
+    measWithTs.sort((a, b) => a.ts - b.ts);
+
+    const activeShifts = getActiveShifts(shiftCfg);
+    const isGeneral = activeShifts.length <= 1 || !!(shiftCfg && (shiftCfg.preset === "general" || shiftCfg.preset === "1_shift"));
+    const eventsByKey = {};
+
+    const addEvent = (ev) => {
+      if (!ev || !ev.durationMs || ev.durationMs < 1000) return;
+      const uniq = `${ev.dateIso}|${ev.ag}|${ev.ch}|${ev.idleStartMs}`;
+      const prev = eventsByKey[uniq];
+      if (!prev || (!prev.isLive && ev.isLive) || ev.durationMs > prev.durationMs) {
+        eventsByKey[uniq] = Object.assign({ id: uniq }, ev);
+      }
+    };
+
+    // 1. Seed with stored events from Firebase for selected date range
+    dayIsos.forEach((dIso) => {
+      const dayBucket = storedLogsByDate[dIso];
+      if (!dayBucket || typeof dayBucket !== "object") return;
+      Object.values(dayBucket).forEach((rawEv) => {
+        if (!rawEv || typeof rawEv !== "object") return;
+        const stMs = parseInt(rawEv.idleStartMs || rawEv.st, 10) || 0;
+        const enMs = parseInt(rawEv.idleEndMs || rawEv.en, 10) || 0;
+        const durMs = parseInt(rawEv.durationMs || rawEv.dur, 10) || Math.max(0, enMs - stMs);
+        if (!stMs || !durMs) return;
+        const ag = formatAgId(rawEv.ag);
+        const ch = formatChId(rawEv.ch);
+        addEvent({
+          dateIso: dIso,
+          date: formatIsoToDmy(dIso),
+          ag,
+          ch,
+          cnc: rawEv.cnc || ((stationMap[`${ag}|${ch}`] && stationMap[`${ag}|${ch}`].cnc) || "--"),
+          shiftCode: rawEv.shiftCode || rawEv.sh || "S1",
+          shiftName: rawEv.shiftName || rawEv.shn || "Shift",
+          limitMins: parseInt(rawEv.limitMins || rawEv.lim, 10) || 10,
+          lastActivityMs: parseInt(rawEv.lastActivityMs || rawEv.lm, 10) || stMs,
+          triggerType: rawEv.triggerType || rawEv.tr || "Last Reading",
+          idleStartMs: stMs,
+          idleEndMs: enMs,
+          durationMs: durMs,
+          endReason: rawEv.endReason || rawEv.er || "Resumed",
+          isLive: false,
+          fromStored: true
+        });
+      });
+    });
+
+    // 2. Reconstruct exact shift-aware, break-excluded idle periods from measurements & live fleet
+    dayIsos.forEach((dIso) => {
+      const calSt = isCalendarClosedForIso(dIso, calendarCfg, todayIso);
+      if (calSt.isClosed) return;
+
+      const [yy, mm, dd] = dIso.split("-").map((v) => parseInt(v, 10) || 0);
+      const dayStartMs = new Date(yy, mm - 1, dd, 0, 0, 0, 0).getTime();
+
+      for (let sIdx = 0; sIdx < activeShifts.length; sIdx++) {
+        const sh = activeShifts[sIdx];
+        const sMin = parseHmToMin(sh.start);
+        const eMin = parseHmToMin(sh.end);
+        const shStartMs = dayStartMs + sMin * 60000;
+        let shEndMs = dayStartMs + eMin * 60000;
+        if (shEndMs <= shStartMs) shEndMs += 86400000;
+
+        if (shStartMs >= nowMs) continue;
+        const isCurrentShiftNow = nowMs >= shStartMs && nowMs < shEndMs;
+        const effShiftEnd = Math.min(shEndMs, nowMs);
+        const shCode = isGeneral ? "GS" : `S${sIdx + 1}`;
+        const shName = sh.name || (isGeneral ? "General Shift" : `Shift ${sIdx + 1}`);
+
+        // Group measurements in this shift window by station
+        const readingsByStation = {};
+        for (let i = 0; i < measWithTs.length; i++) {
+          const r = measWithTs[i];
+          if (r.ts < shStartMs || r.ts >= effShiftEnd) continue;
+          if (!readingsByStation[r.stKey]) readingsByStation[r.stKey] = [];
+          readingsByStation[r.stKey].push(r);
+        }
+
+        const evalStations = new Set(Object.keys(readingsByStation));
+        if (isCurrentShiftNow) {
+          Object.keys(stationMap).forEach((sk) => evalStations.add(sk));
+        }
+
+        const segments = splitWindowByBreaks(shStartMs, effShiftEnd, shiftCfg);
+        if (segments.length === 0) continue;
+
+        evalStations.forEach((stKey) => {
+          const stInfo = stationMap[stKey] || {
+            ag: stKey.split("|")[0],
+            ch: stKey.split("|")[1],
+            cnc: "--",
+            limitMins: 10,
+            operational: true,
+            graceMs: 0
+          };
+          const limitMins = Math.max(1, parseInt(stInfo.limitMins, 10) || 10);
+          const limitMs = limitMins * 60000;
+          const allStReadings = readingsByStation[stKey] || [];
+          const hasReadingsInShift = allStReadings.length > 0;
+          const fallbackCnc = (allStReadings[allStReadings.length - 1] && allStReadings[allStReadings.length - 1].machine_id) || stInfo.cnc || "--";
+
+          // If current live shift has no readings yet, keep live evaluation identical to evaluateStationIdle
+          // Check graceMs on current live shift
+          for (let segIdx = 0; segIdx < segments.length; segIdx++) {
+            const seg = segments[segIdx];
+            const isLastSeg = (segIdx === segments.length - 1);
+            const isLiveOpenSeg = isCurrentShiftNow && isLastSeg;
+            const segReads = allStReadings.filter((r) => r.ts >= seg.startMs && r.ts <= seg.endMs);
+
+            let cursorMs = seg.startMs;
+            let cursorType = segIdx === 0 ? "Shift Start" : "Break End";
+            let lastCnc = fallbackCnc;
+
+            // Avoid counting fake hours before the very first reading if station only started partway through the shift on a past day,
+            // EXCEPT when the gap after break end occurs AFTER the station had already started in that shift.
+            const startedBeforeSeg = hasReadingsInShift && allStReadings[0].ts < seg.startMs;
+            const allowInitialGap = isLiveOpenSeg || startedBeforeSeg || (segReads.length > 0 && segIdx === 0 && (segReads[0].ts - seg.startMs) > limitMs && dIso === todayIso);
+
+            for (let ri = 0; ri < segReads.length; ri++) {
+              const r = segReads[ri];
+              if (r.machine_id && r.machine_id !== "--") lastCnc = r.machine_id;
+              if (ri > 0 || allowInitialGap) {
+                const gapMs = r.ts - cursorMs;
+                if (gapMs > limitMs) {
+                  addEvent({
+                    dateIso: dIso,
+                    date: formatIsoToDmy(dIso),
+                    ag: stInfo.ag,
+                    ch: stInfo.ch,
+                    cnc: lastCnc,
+                    shiftCode: shCode,
+                    shiftName: shName,
+                    limitMins,
+                    lastActivityMs: cursorMs,
+                    triggerType: cursorType,
+                    idleStartMs: cursorMs + limitMs,
+                    idleEndMs: r.ts,
+                    durationMs: gapMs - limitMs,
+                    endReason: "Resumed",
+                    isLive: false
+                  });
+                }
+              }
+              cursorMs = r.ts;
+              cursorType = "Last Reading";
+            }
+
+            // Tail from cursorMs (last reading or segment start) to seg.endMs
+            if (isLiveOpenSeg) {
+              if (stInfo.operational !== false) {
+                const effStart = Math.max(cursorMs, stInfo.graceMs || 0);
+                const effType = (stInfo.graceMs && stInfo.graceMs > cursorMs) ? "Op Resume" : cursorType;
+                const tailMs = seg.endMs - effStart;
+                if (tailMs > limitMs) {
+                  addEvent({
+                    dateIso: dIso,
+                    date: formatIsoToDmy(dIso),
+                    ag: stInfo.ag,
+                    ch: stInfo.ch,
+                    cnc: lastCnc,
+                    shiftCode: shCode,
+                    shiftName: shName,
+                    limitMins,
+                    lastActivityMs: effStart,
+                    triggerType: effType,
+                    idleStartMs: effStart + limitMs,
+                    idleEndMs: seg.endMs,
+                    durationMs: tailMs - limitMs,
+                    endReason: "Ongoing (Live)",
+                    isLive: true
+                  });
+                }
+              }
+            } else if (segReads.length > 0 || startedBeforeSeg) {
+              const tailMs = seg.endMs - cursorMs;
+              if (tailMs > limitMs) {
+                addEvent({
+                  dateIso: dIso,
+                  date: formatIsoToDmy(dIso),
+                  ag: stInfo.ag,
+                  ch: stInfo.ch,
+                  cnc: lastCnc,
+                  shiftCode: shCode,
+                  shiftName: shName,
+                  limitMins,
+                  lastActivityMs: cursorMs,
+                  triggerType: cursorType,
+                  idleStartMs: cursorMs + limitMs,
+                  idleEndMs: seg.endMs,
+                  durationMs: tailMs - limitMs,
+                  endReason: isLastSeg ? "Shift Ended" : "Break Start",
+                  isLive: false
+                });
+              }
+            }
+          }
+        });
+      }
+    });
+
+    const events = Object.values(eventsByKey).sort((a, b) => b.idleStartMs - a.idleStartMs);
+    return { fromIso, toIso, todayIso, events };
+  }
+
+  function getTodayShiftBuckets(measurements, shiftCfg, todayIso, nowMs) {
+    const refNow = nowMs || Date.now();
+    const iso = todayIso || getTodayIso(refNow);
+    const activeShifts = getActiveShifts(shiftCfg);
+    const isGeneral = activeShifts.length <= 1 || !!(shiftCfg && (shiftCfg.preset === "general" || shiftCfg.preset === "1_shift"));
+    const is3Shift = !isGeneral && (activeShifts.length >= 3 || (shiftCfg && shiftCfg.preset === "3_shifts"));
+    const list = Array.isArray(measurements) ? measurements : [];
+
+    if (is3Shift) {
+      const [yy, mm, dd] = iso.split("-").map((v) => parseInt(v, 10) || 0);
+      const occs = [];
+      for (let dOff = -2; dOff <= 1; dOff++) {
+        const dayStart = new Date(yy, mm - 1, dd + dOff, 0, 0, 0, 0);
+        const dayIso = getTodayIso(dayStart.getTime());
+        const dayLabel = (dayIso === iso) ? "Today" : "Yesterday";
+        for (let i = 0; i < activeShifts.length; i++) {
+          const sh = activeShifts[i];
+          const sMin = parseHmToMin(sh.start);
+          const eMin = parseHmToMin(sh.end);
+          const startMs = dayStart.getTime() + sMin * 60000;
+          let endMs = dayStart.getTime() + eMin * 60000;
+          if (endMs <= startMs) endMs += 86400000;
+          if (startMs <= refNow) {
+            occs.push({
+              idx: i,
+              key: `shift_${i + 1}`,
+              code: `S${i + 1}`,
+              name: sh.name || `Shift ${i + 1}`,
+              pillLabel: `${dayLabel} · S${i + 1} (${sh.start || "00:00"}–${sh.end || "23:59"})`,
+              start: sh.start || "00:00",
+              end: sh.end || "23:59",
+              startMs,
+              endMs,
+              dayIso,
+              rows: []
+            });
+          }
+        }
+      }
+      occs.sort((a, b) => b.startMs - a.startMs);
+      const selectedOccs = occs.slice(0, 3);
+      const allRows = [];
+
+      for (let i = 0; i < list.length; i++) {
+        const m = list[i];
+        if (!m) continue;
+        const recMs = parseRecordMs(m.date, m.time, m.ts);
+        let matched = null;
+        for (let o = 0; o < selectedOccs.length; o++) {
+          if (recMs >= selectedOccs[o].startMs && recMs < selectedOccs[o].endMs) {
+            matched = selectedOccs[o];
+            break;
+          }
+        }
+        if (matched) {
+          const tagged = Object.assign({}, m, {
+            shiftIdx: matched.idx,
+            shiftCode: matched.code,
+            shiftName: matched.name,
+            shiftWindow: `${matched.start} – ${matched.end}`,
+            isPrevDay: matched.dayIso !== iso
+          });
+          matched.rows.push(tagged);
+          allRows.push(tagged);
+        }
+      }
+
+      return {
+        todayIso: iso,
+        mode: "rolling_3_shifts",
+        isGeneral: false,
+        shiftCount: selectedOccs.length,
+        shifts: selectedOccs,
+        allRows
+      };
+    }
+
+    // General Shift (GS) or 2-Shift mode: show FULL date data (e.g. entire 27/11/26 date)
+    const shifts = activeShifts.map((sh, i) => ({
       idx: i,
       key: `shift_${i + 1}`,
-      name: sh.name || `Shift ${i + 1}`,
+      code: isGeneral ? "GS" : `S${i + 1}`,
+      name: sh.name || (isGeneral ? "General Shift" : `Shift ${i + 1}`),
+      pillLabel: `${isGeneral ? "GS" : `S${i + 1}`} (${sh.start || "00:00"}–${sh.end || "23:59"})`,
       start: sh.start || "00:00",
       end: sh.end || "23:59",
       startMin: parseHmToMin(sh.start),
@@ -572,7 +1052,6 @@
     }));
 
     const allRows = [];
-    const list = Array.isArray(measurements) ? measurements : [];
     for (let i = 0; i < list.length; i++) {
       const m = list[i];
       if (!m || m.dateIso !== iso) continue;
@@ -584,23 +1063,43 @@
           break;
         }
       }
-      if (matchedShift) {
-        const tagged = Object.assign({}, m, {
-          shiftIdx: matchedShift.idx,
-          shiftName: matchedShift.name,
-          shiftWindow: `${matchedShift.start} – ${matchedShift.end}`
-        });
-        matchedShift.rows.push(tagged);
-        allRows.push(tagged);
-      }
+      const tagged = Object.assign({}, m, {
+        shiftIdx: matchedShift ? matchedShift.idx : 0,
+        shiftCode: isGeneral ? "GS" : (matchedShift ? matchedShift.code : "OFF"),
+        shiftName: matchedShift ? matchedShift.name : (isGeneral ? (shifts[0] ? shifts[0].name : "General Shift") : "Off-Shift"),
+        shiftWindow: matchedShift ? `${matchedShift.start} – ${matchedShift.end}` : "",
+        isPrevDay: false
+      });
+      if (matchedShift) matchedShift.rows.push(tagged);
+      allRows.push(tagged);
     }
 
     return {
       todayIso: iso,
+      mode: "full_date",
+      isGeneral,
       shiftCount: shifts.length,
       shifts,
       allRows
     };
+  }
+
+  function resolveShiftForTime(timeStr, shiftCfg) {
+    const shifts = getActiveShifts(shiftCfg);
+    const isGeneral = shifts.length <= 1 || !!(shiftCfg && (shiftCfg.preset === "general" || shiftCfg.preset === "1_shift"));
+    const tMin = parseHmToMin(timeStr || "00:00");
+    for (let i = 0; i < shifts.length; i++) {
+      const sh = shifts[i];
+      if (isMinInWindow(tMin, parseHmToMin(sh.start), parseHmToMin(sh.end))) {
+        return {
+          idx: i,
+          code: isGeneral ? "GS" : `S${i + 1}`,
+          name: sh.name || (isGeneral ? "General Shift" : `Shift ${i + 1}`),
+          window: `${sh.start || "00:00"}–${sh.end || "23:59"}`
+        };
+      }
+    }
+    return { idx: -1, code: "OFF", name: "Off-Shift", window: "" };
   }
 
   // ============================================================
@@ -802,21 +1301,34 @@
     const xMin = bins[0].start;
     const xMax = bins[bins.length - 1].end;
     const maxCnt = Math.max(...bins.map((b) => b.count), 1);
+    const binW = bins[0].end - bins[0].start;
+    const peakCurveCnt = (spc.sigmaOverall > 1e-9)
+      ? ((1 / (spc.sigmaOverall * Math.sqrt(2 * Math.PI))) * spc.count * binW)
+      : 0;
+    const yScaleTop = Math.max(maxCnt, peakCurveCnt, 1) * 1.15;
     const xAt = (v) => padL + ((v - xMin) / Math.max(xMax - xMin, 1e-9)) * plotW;
-    const yAt = (c) => padT + (1 - c / (maxCnt * 1.15)) * plotH;
+    const yAt = (c) => padT + (1 - c / yScaleTop) * plotH;
 
     let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">`;
-    svg += `<defs><linearGradient id="pcHistGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#E11D48" stop-opacity="0.82"/><stop offset="100%" stop-color="#FDA4AF" stop-opacity="0.45"/></linearGradient></defs>`;
 
-    // Bars
+    // Horizontal gridlines + baseline
+    for (let g = 0; g <= 4; g++) {
+      const yy = padT + (g / 4) * plotH;
+      svg += `<line x1="${padL}" y1="${yy.toFixed(1)}" x2="${W - padR}" y2="${yy.toFixed(1)}" stroke="${g === 4 ? "#CBD5E1" : "#E2E8F0"}" stroke-width="${g === 4 ? "1.3" : "0.9"}"/>`;
+    }
+
+    // Bars (solid print-safe fill + crisp border so PDF never drops url(#id) gradients)
     bins.forEach((b) => {
       const bx = xAt(b.start) + 1.5;
       const bw = Math.max(2, xAt(b.end) - xAt(b.start) - 3);
       const by = yAt(b.count);
       const bh = (padT + plotH) - by;
-      svg += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0, bh).toFixed(1)}" rx="3" fill="url(#pcHistGrad)"><title>${b.start.toFixed(4)} – ${b.end.toFixed(4)}: ${b.count} (${b.pct.toFixed(1)}%)</title></rect>`;
+      const isOosBin = spc.hasTol && (b.end < spc.lsl || b.start > spc.usl);
+      const barFill = isOosBin ? "#FCA5A5" : "#FDA4AF";
+      const barStroke = isOosBin ? "#B91C1C" : "#E11D48";
       if (b.count > 0) {
-        svg += `<text x="${(bx + bw / 2).toFixed(1)}" y="${(by - 4).toFixed(1)}" text-anchor="middle" fill="#475569" font-size="9" font-weight="700">${b.count}</text>`;
+        svg += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1.5, bh).toFixed(1)}" rx="2.5" fill="${barFill}" fill-opacity="0.78" stroke="${barStroke}" stroke-width="1.3"><title>${b.start.toFixed(4)} – ${b.end.toFixed(4)}: ${b.count} (${b.pct.toFixed(1)}%)</title></rect>`;
+        svg += `<text x="${(bx + bw / 2).toFixed(1)}" y="${(by - 4).toFixed(1)}" text-anchor="middle" fill="#334155" font-size="9" font-weight="800">${b.count}</text>`;
       }
     });
 
@@ -862,6 +1374,8 @@
     formatAgId,
     formatChId,
     formatDuration,
+    formatDurationFull,
+    formatTimeHms,
     parseHmToMin,
     parseDateStrToIso,
     formatIsoToDmy,
@@ -873,8 +1387,11 @@
     getActiveShiftAt,
     getActiveBreakAt,
     getTodayShiftBuckets,
+    resolveShiftForTime,
     getPlantCalendarStatus,
     evaluateStationIdle,
+    splitWindowByBreaks,
+    computeHistoricalIdleReport,
     renderRunChartSvg,
     renderControlChartSvg,
     renderHistogramSvg

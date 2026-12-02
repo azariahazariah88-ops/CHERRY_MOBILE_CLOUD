@@ -26,9 +26,11 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -486,6 +488,202 @@ public class PlantMonitorService extends Service {
         } catch (Exception e) {
             Log.d(TAG, "Calendar poll error: " + e.getMessage());
         }
+
+        // Also sync Shift / Breaks, Idle limits & Operational Grace, and Station Non-Op status from PC Cloud Admin
+        try {
+            String shiftStr = httpGet(FIREBASE_BASE + "/cherry_spc_config/shift.json");
+            if (shiftStr != null && !shiftStr.trim().isEmpty() && !"null".equals(shiftStr.trim())) {
+                SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                prefs.edit().putString("shift_cfg_json", shiftStr.trim()).apply();
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "Shift poll error: " + e.getMessage());
+        }
+
+        try {
+            String idleStr = httpGet(FIREBASE_BASE + "/cherry_spc_config/idle.json");
+            if (idleStr != null && !idleStr.trim().isEmpty() && !"null".equals(idleStr.trim())) {
+                JSONObject idleObj = new JSONObject(idleStr.trim());
+                SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                SharedPreferences.Editor ed = prefs.edit();
+                int gMin = idleObj.optInt("idleMinutes", 10);
+                if (gMin > 0) ed.putInt("global_idleMinutes", gMin);
+                ed.putBoolean("alertOnIdle", idleObj.optBoolean("alertOnIdle", true));
+                JSONObject stationsObj = idleObj.optJSONObject("stations");
+                if (stationsObj != null) {
+                    java.util.Iterator<String> sit = stationsObj.keys();
+                    while (sit.hasNext()) {
+                        String sk = sit.next();
+                        String normSk = sk.replaceAll("^(AG-\\d+)_(CH-\\d+)$", "$1|$2");
+                        Object rawVal = stationsObj.opt(sk);
+                        int mins = -1;
+                        if (rawVal instanceof JSONObject) mins = ((JSONObject) rawVal).optInt("idleMinutes", -1);
+                        else if (rawVal instanceof Number) mins = ((Number) rawVal).intValue();
+                        if (mins > 0) ed.putInt("idle_" + normSk, mins);
+                    }
+                }
+                JSONObject graceObj = idleObj.optJSONObject("operationalGrace");
+                if (graceObj != null) {
+                    java.util.Iterator<String> git = graceObj.keys();
+                    while (git.hasNext()) {
+                        String gk = git.next();
+                        String normGk = gk.replaceAll("^(AG-\\d+)_(CH-\\d+)$", "$1|$2");
+                        long gTs = graceObj.optLong(gk, 0L);
+                        if (gTs > prefs.getLong("grace_" + normGk, 0L)) {
+                            ed.putLong("grace_" + normGk, gTs);
+                        }
+                    }
+                }
+                ed.apply();
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "Idle poll error: " + e.getMessage());
+        }
+
+        try {
+            String stStr = httpGet(FIREBASE_BASE + "/cherry_spc_config/station_status.json");
+            if (stStr != null && !stStr.trim().isEmpty()) {
+                SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                SharedPreferences.Editor ed = prefs.edit();
+                for (String existingKey : new ArrayList<>(prefs.getAll().keySet())) {
+                    if (existingKey.startsWith("nonop_") || existingKey.startsWith("op_explicit_")) {
+                        ed.remove(existingKey);
+                    }
+                }
+                if (!"null".equals(stStr.trim())) {
+                    JSONObject stObj = new JSONObject(stStr.trim());
+                    java.util.Iterator<String> kit = stObj.keys();
+                    while (kit.hasNext()) {
+                        String k = kit.next();
+                        String normK = k.replaceAll("^(AG-\\d+)_(CH-\\d+)$", "$1|$2");
+                        JSONObject entry = stObj.optJSONObject(k);
+                        if (entry != null) {
+                            boolean isOp = entry.optBoolean("operational", true);
+                            if (!isOp) ed.putBoolean("nonop_" + normK, true);
+                            else ed.putBoolean("op_explicit_" + normK, true);
+                        }
+                    }
+                }
+                ed.apply();
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "Station status poll error: " + e.getMessage());
+        }
+    }
+
+    private int parseHmToMinutes(String hm, int fallbackMin) {
+        if (hm == null || !hm.contains(":")) return fallbackMin;
+        try {
+            String[] p = hm.trim().split(":");
+            int h = Integer.parseInt(p[0].trim());
+            int m = Integer.parseInt(p[1].trim());
+            return h * 60 + m;
+        } catch (Exception e) {
+            return fallbackMin;
+        }
+    }
+
+    private boolean isMinInWindow(int minOfDay, int startMin, int endMin) {
+        if (startMin == endMin) return true;
+        if (startMin < endMin) return minOfDay >= startMin && minOfDay < endMin;
+        return minOfDay >= startMin || minOfDay < endMin;
+    }
+
+    /**
+     * Returns -1L when currently Off-Shift or inside a Scheduled Break (idle alerts muted),
+     * or the active work-block start timestamp (shift start, latest break end, or day start)
+     * so inactivity timers always restart from 0m 0s after breaks, day start, or shift start.
+     */
+    private long resolveActiveWorkBlockStartMs(long nowMs, SharedPreferences prefs) {
+        Calendar nowCal = Calendar.getInstance();
+        nowCal.setTimeInMillis(nowMs);
+        long dayStartMs = 0L;
+        Calendar dayCal = (Calendar) nowCal.clone();
+        dayCal.set(Calendar.HOUR_OF_DAY, 0);
+        dayCal.set(Calendar.MINUTE, 0);
+        dayCal.set(Calendar.SECOND, 0);
+        dayCal.set(Calendar.MILLISECOND, 0);
+        dayStartMs = dayCal.getTimeInMillis();
+
+        String shiftRaw = prefs.getString("shift_cfg_json", "");
+        if (shiftRaw == null || shiftRaw.trim().isEmpty()) {
+            return dayStartMs;
+        }
+        try {
+            JSONObject cfg = new JSONObject(shiftRaw);
+            String preset = cfg.optString("preset", "3_shifts");
+            int minOfDay = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE);
+
+            List<JSONObject> shifts = new ArrayList<>();
+            JSONObject s1 = cfg.optJSONObject("shift1");
+            if (s1 != null && !s1.optString("start", "").equals(s1.optString("end", ""))) shifts.add(s1);
+            if (!"general".equals(preset) && !"1_shift".equals(preset)) {
+                JSONObject s2 = cfg.optJSONObject("shift2");
+                if (s2 != null && !s2.optString("start", "").equals(s2.optString("end", ""))) shifts.add(s2);
+            }
+            if ("3_shifts".equals(preset)) {
+                JSONObject s3 = cfg.optJSONObject("shift3");
+                if (s3 != null && !s3.optString("start", "").equals(s3.optString("end", ""))) shifts.add(s3);
+            }
+
+            long matchedShiftStart = -1L;
+            if (shifts.isEmpty()) {
+                matchedShiftStart = dayStartMs;
+            } else {
+                for (JSONObject sh : shifts) {
+                    int sMin = parseHmToMinutes(sh.optString("start", "00:00"), 0);
+                    int eMin = parseHmToMinutes(sh.optString("end", "00:00"), 0);
+                    if (isMinInWindow(minOfDay, sMin, eMin)) {
+                        Calendar sc = (Calendar) dayCal.clone();
+                        sc.set(Calendar.HOUR_OF_DAY, sMin / 60);
+                        sc.set(Calendar.MINUTE, sMin % 60);
+                        if (sMin > eMin && minOfDay < eMin) sc.add(Calendar.DAY_OF_MONTH, -1);
+                        matchedShiftStart = sc.getTimeInMillis();
+                        break;
+                    }
+                }
+            }
+            if (matchedShiftStart < 0L) {
+                return -1L; // Off-Shift
+            }
+
+            JSONArray breaks = cfg.optJSONArray("breaks");
+            long latestBreakEnd = 0L;
+            if (breaks != null) {
+                for (int dOff = -1; dOff <= 0; dOff++) {
+                    Calendar bd = (Calendar) dayCal.clone();
+                    bd.add(Calendar.DAY_OF_MONTH, dOff);
+                    for (int bi = 0; bi < breaks.length(); bi++) {
+                        JSONObject brk = breaks.optJSONObject(bi);
+                        if (brk == null) continue;
+                        String bs = brk.optString("start", "");
+                        String be = brk.optString("end", "");
+                        if (bs.isEmpty() || be.isEmpty() || bs.equals(be)) continue;
+                        int sMin = parseHmToMinutes(bs, -1);
+                        int eMin = parseHmToMinutes(be, -1);
+                        if (sMin < 0 || eMin < 0) continue;
+                        Calendar bStartCal = (Calendar) bd.clone();
+                        bStartCal.set(Calendar.HOUR_OF_DAY, sMin / 60);
+                        bStartCal.set(Calendar.MINUTE, sMin % 60);
+                        long bStart = bStartCal.getTimeInMillis();
+                        Calendar bEndCal = (Calendar) bd.clone();
+                        bEndCal.set(Calendar.HOUR_OF_DAY, eMin / 60);
+                        bEndCal.set(Calendar.MINUTE, eMin % 60);
+                        if (eMin <= sMin) bEndCal.add(Calendar.DAY_OF_MONTH, 1);
+                        long bEnd = bEndCal.getTimeInMillis();
+                        if (nowMs >= bStart && nowMs < bEnd) {
+                            return -1L; // Currently on Scheduled Break
+                        }
+                        if (bEnd <= nowMs && bEnd > matchedShiftStart && bEnd > latestBreakEnd) {
+                            latestBreakEnd = bEnd;
+                        }
+                    }
+                }
+            }
+            return Math.max(matchedShiftStart, Math.max(latestBreakEnd, dayStartMs));
+        } catch (Exception e) {
+            return dayStartMs;
+        }
     }
 
     private String getPlantClosedReason(SharedPreferences prefs) {
@@ -587,6 +785,13 @@ public class PlantMonitorService extends Service {
 
         long now = System.currentTimeMillis();
 
+        // Mute idle notifications during Off-Shift or Scheduled Breaks; restart timer at 0m 0s after break/day/shift start
+        long activeBlockStartMs = resolveActiveWorkBlockStartMs(now, prefs);
+        if (activeBlockStartMs < 0L) {
+            mLastIdleNotified.clear();
+            return;
+        }
+
         for (Map.Entry<String, Long> entry : mLastSeenTimestamps.entrySet()) {
             String stationKey = entry.getKey(); // e.g. "AG-01|CH-01"
             if (isStationNonOperational(prefs, stationKey)) {
@@ -599,7 +804,7 @@ public class PlantMonitorService extends Service {
                 long agGrace = prefs.getLong("grace_" + keyParts[0] + "|ALL", 0L);
                 if (agGrace > graceTs) graceTs = agGrace;
             }
-            long lastSeen = Math.max(entry.getValue(), graceTs);
+            long lastSeen = Math.max(entry.getValue(), Math.max(graceTs, activeBlockStartMs));
 
             int thresholdMinutes = getStationIdleThreshold(stationKey);
             long limitMs = thresholdMinutes * 60L * 1000L;

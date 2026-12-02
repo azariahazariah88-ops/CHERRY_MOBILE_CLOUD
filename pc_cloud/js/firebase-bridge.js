@@ -81,9 +81,17 @@
 
   let isConnected = false;
   let lastMeasSig = "";
+  let lastMeasKeysSig = "";
   let lastCfgSig = "";
   let lastAuthSig = "";
   let measCache = {};
+  let configWriteSeq = 0;
+  let authWriteSeq = 0;
+  let initialMeasLoaded = false;
+  let prevMeasKeys = new Set();
+  let prevMeasSigs = new Map();
+  let initialLatestSse = false;
+  let lastLatestSseSig = "";
 
   function setConnectedState(ok) {
     if (isConnected !== ok) {
@@ -113,23 +121,28 @@
           user_access: val.user_access || {}
         };
       },
-      writeOrganization: (org) =>
-        rtdbPut("cherry_spc_auth/organization", org).catch((e) => notifyErr("Organization", e)),
+      writeOrganization: (org) => {
+        authWriteSeq++;
+        return rtdbPut("cherry_spc_auth/organization", org).catch((e) => notifyErr("Organization", e));
+      },
       writeAccount: (email, acc) => {
         const key = safeAccountKey(email);
         if (!key) return Promise.resolve();
+        authWriteSeq++;
         return rtdbPut(`cherry_spc_auth/accounts/${encodePathSegment(key)}`, acc)
           .catch((e) => notifyErr("Account", e));
       },
       writeUserAccess: (mobile, entry) => {
         const key = safeMobileKey(mobile);
         if (!key) return Promise.resolve();
+        authWriteSeq++;
         return rtdbPut(`cherry_spc_auth/user_access/${encodePathSegment(key)}`, entry)
           .catch((e) => notifyErr("User Access", e));
       },
       removeUserAccess: (mobile) => {
         const key = safeMobileKey(mobile);
         if (!key) return Promise.resolve();
+        authWriteSeq++;
         return rtdbDelete(`cherry_spc_auth/user_access/${encodePathSegment(key)}`)
           .catch((e) => notifyErr("Remove User Access", e));
       }
@@ -148,8 +161,12 @@
         }
       },
       writePath: (subPath, data) => {
+        configWriteSeq++;
         const payload = sanitizeForFirebase(data);
-        if (payload === null) return Promise.resolve();
+        if (payload === null) {
+          return rtdbDelete(`cherry_spc_config/${subPath}`)
+            .catch((e) => notifyErr(subPath, e));
+        }
         return rtdbPut(`cherry_spc_config/${subPath}`, payload)
           .catch((e) => notifyErr(subPath, e));
       },
@@ -164,7 +181,11 @@
       writeProcesses: (d) => cloud.config.writePath("processes", d),
       writeCustomers: (d) => cloud.config.writePath("customers", d),
       writeComponentSetup: (d) => cloud.config.writePath("component_setup", d),
-      writeAirgauges: (d) => cloud.config.writePath("airgauges", d)
+      writeAirgauges: (d) => cloud.config.writePath("airgauges", d),
+      writeRunCharts: (d) => cloud.config.writePath("run_charts", d),
+      writeStationActivity: (d) => cloud.config.writePath("station_activity", d),
+      writeIdleLogDay: (dayIso, d) => cloud.config.writePath(`idle_logs/${encodePathSegment(dayIso)}`, d),
+      writeIdleLogs: (d) => cloud.config.writePath("idle_logs", d)
     },
 
     // -------- MEASUREMENTS (/measurements & /latest_reading) --------
@@ -222,48 +243,63 @@
     },
 
     // Manual force refresh
-    refreshNow: () => pollAllOnce()
+    refreshNow: () => pollAllOnce(true)
   };
 
   global.CHERRY_PC_CLOUD = cloud;
 
   // ============================================================
-  // REAL-TIME SYNC ENGINE (Initial Load + SSE + Resilient Polling)
+  // REAL-TIME SYNC ENGINE (Initial Load + SSE + Low-Bandwidth Polling)
   // ============================================================
-  async function pollAllOnce() {
+  async function pollAllOnce(forceFullMeas) {
+    const startAuthSeq = authWriteSeq;
+    const startCfgSeq = configWriteSeq;
     try {
-      const [authRes, cfgRes, measRes] = await Promise.all([
+      const [authRes, cfgRes, measShallow] = await Promise.all([
         cloud.auth.readAll(),
         rtdbGet("cherry_spc_config"),
-        rtdbGet("measurements", "orderBy=%22%24key%22&limitToLast=1500")
+        forceFullMeas || !initialMeasLoaded
+          ? rtdbGet("measurements", "orderBy=%22%24key%22&limitToLast=3000")
+          : rtdbGet("measurements", "shallow=true")
       ]);
 
       setConnectedState(true);
 
-      const authSig = JSON.stringify(authRes || {});
-      if (authSig !== lastAuthSig) {
-        lastAuthSig = authSig;
-        if (typeof global.onCloudAuthSnapshot === "function") {
-          global.onCloudAuthSnapshot(authRes);
+      if (startAuthSeq === authWriteSeq) {
+        const authSig = JSON.stringify(authRes || {});
+        if (authSig !== lastAuthSig) {
+          lastAuthSig = authSig;
+          if (typeof global.onCloudAuthSnapshot === "function") {
+            global.onCloudAuthSnapshot(authRes);
+          }
         }
       }
 
-      const cfgSig = JSON.stringify(cfgRes || {});
-      if (cfgSig !== lastCfgSig) {
-        lastCfgSig = cfgSig;
-        if (typeof global.onCloudConfigSnapshot === "function") {
-          global.onCloudConfigSnapshot(cfgRes || {});
+      if (startCfgSeq === configWriteSeq) {
+        const cfgSig = JSON.stringify(cfgRes || {});
+        if (cfgSig !== lastCfgSig) {
+          lastCfgSig = cfgSig;
+          if (typeof global.onCloudConfigSnapshot === "function") {
+            global.onCloudConfigSnapshot(cfgRes || {});
+          }
         }
       }
 
-      const mObj = (measRes && typeof measRes === "object") ? measRes : {};
-      measCache = mObj;
-      const mKeys = Object.keys(mObj);
-      const measSig = `${mKeys.length}|${mKeys[mKeys.length - 1] || ""}|${JSON.stringify(mKeys.length ? mObj[mKeys[mKeys.length - 1]] : "")}`;
-      if (measSig !== lastMeasSig) {
-        lastMeasSig = measSig;
-        if (typeof global.onCloudMeasurementsSnapshot === "function") {
-          global.onCloudMeasurementsSnapshot(mObj);
+      if (forceFullMeas || !initialMeasLoaded) {
+        const fullObj = (measShallow && typeof measShallow === "object") ? measShallow : {};
+        const fullKeys = Object.keys(fullObj);
+        lastMeasKeysSig = `${fullKeys.length}|${fullKeys[0] || ""}|${fullKeys[fullKeys.length - 1] || ""}`;
+        handleMeasurementsMap(fullObj);
+      } else {
+        const shObj = (measShallow && typeof measShallow === "object") ? measShallow : {};
+        const shKeys = Object.keys(shObj);
+        const shSig = `${shKeys.length}|${shKeys[0] || ""}|${shKeys[shKeys.length - 1] || ""}`;
+        if (shSig !== lastMeasKeysSig) {
+          lastMeasKeysSig = shSig;
+          const fullMeas = shKeys.length > 0
+            ? await rtdbGet("measurements", "orderBy=%22%24key%22&limitToLast=3000")
+            : {};
+          handleMeasurementsMap(fullMeas || {});
         }
       }
     } catch (err) {
@@ -272,27 +308,74 @@
     }
   }
 
+  function handleMeasurementsMap(rawObj) {
+    const mObj = (rawObj && typeof rawObj === "object") ? rawObj : {};
+    measCache = mObj;
+    const mKeys = Object.keys(mObj);
+    const measSig = `${mKeys.length}|${mKeys[mKeys.length - 1] || ""}|${JSON.stringify(mKeys.length ? mObj[mKeys[mKeys.length - 1]] : "")}`;
+    if (measSig === lastMeasSig) return;
+    lastMeasSig = measSig;
+
+    const wallNow = Date.now();
+    const byRecordId = {};
+    const nextKeys = new Set();
+    const nextSigs = new Map();
+    let liveSeq = 0;
+    mKeys.forEach((k) => {
+      const rec = mObj[k];
+      if (!rec || typeof rec !== "object") return;
+      const sig = JSON.stringify(rec);
+      nextKeys.add(k);
+      nextSigs.set(k, sig);
+      if (initialMeasLoaded && (!prevMeasKeys.has(k) || prevMeasSigs.get(k) !== sig)) {
+        const src = String(rec.source || "").toUpperCase();
+        if (src !== "USB_PC" && src !== "USB_TXT") {
+          byRecordId[k] = wallNow + (liveSeq++);
+        }
+      }
+    });
+    const isInitial = !initialMeasLoaded;
+    initialMeasLoaded = true;
+    prevMeasKeys = nextKeys;
+    prevMeasSigs = nextSigs;
+
+    if (typeof global.onCloudMeasurementsSnapshot === "function") {
+      global.onCloudMeasurementsSnapshot(mObj, { isInitial, byRecordId, arrivedAt: wallNow });
+    }
+  }
+
   // Real-time Server-Sent Events (SSE) stream on /latest_reading for instant sub-second updates!
   function startRealtimeSse() {
     if (typeof EventSource === "undefined") return;
     try {
       const es = new EventSource(`${FIREBASE_DB_URL}/latest_reading.json`);
-      es.addEventListener("put", () => {
+      es.addEventListener("put", (evt) => {
         setConnectedState(true);
-        // Fetch fresh delta immediately when a new reading lands
-        rtdbGet("measurements", "orderBy=%22%24key%22&limitToLast=1500")
-          .then((mObj) => {
-            if (mObj && typeof mObj === "object") {
-              measCache = mObj;
-              const mKeys = Object.keys(mObj);
-              const measSig = `${mKeys.length}|${mKeys[mKeys.length - 1] || ""}|${JSON.stringify(mKeys.length ? mObj[mKeys[mKeys.length - 1]] : "")}`;
-              if (measSig !== lastMeasSig) {
-                lastMeasSig = measSig;
-                if (typeof global.onCloudMeasurementsSnapshot === "function") {
-                  global.onCloudMeasurementsSnapshot(mObj);
-                }
-              }
+        try {
+          const parsed = evt && evt.data ? JSON.parse(evt.data) : null;
+          const payload = parsed && parsed.path === "/" ? parsed.data : (parsed ? parsed.data : null);
+          const sig = payload ? JSON.stringify(payload) : "";
+          if (!initialLatestSse) {
+            initialLatestSse = true;
+            lastLatestSseSig = sig;
+          } else if (payload && typeof payload === "object" && sig !== lastLatestSseSig) {
+            lastLatestSseSig = sig;
+            const src = String(payload.source || "").toUpperCase();
+            if (src !== "USB_PC" && src !== "USB_TXT" && typeof global.onCloudLatestReadingLive === "function") {
+              global.onCloudLatestReadingLive(payload, Date.now());
             }
+          } else if (!payload) {
+            lastLatestSseSig = "";
+          }
+        } catch (e) {}
+
+        // Fetch fresh delta immediately when a new reading lands
+        rtdbGet("measurements", "orderBy=%22%24key%22&limitToLast=3000")
+          .then((measRes) => {
+            const fullObj = (measRes && typeof measRes === "object") ? measRes : {};
+            const fullKeys = Object.keys(fullObj);
+            lastMeasKeysSig = `${fullKeys.length}|${fullKeys[0] || ""}|${fullKeys[fullKeys.length - 1] || ""}`;
+            handleMeasurementsMap(fullObj);
           })
           .catch(() => {});
       });

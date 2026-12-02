@@ -7,48 +7,120 @@
   "use strict";
 
   const Core = window.CherryCore;
-  const ADMIN_PASSKEY = "cherry@123";
+  const ADMIN_PASSKEY = "cherry@admin";
 
-  // ============================================================
-  // GLOBAL APPLICATION STATE (Synced with Firebase + localStorage)
-  // ============================================================
-  const State = {
-    currentView: "viewHome",
-    activeSettingsTab: "tabComponentSetup",
-    cloudConnected: false,
-    user: loadJson("CHERRY_PC_AUTH_SESSION", null),
-    auth: {
-      organization: loadJson("CHERRY_PC_ORG", null),
-      accounts: loadJson("CHERRY_PC_ACCOUNTS", {}),
-      user_access: loadJson("CHERRY_PC_USER_ACCESS", {})
-    },
-    measurements: [],      // newest first
-    fleet: {},             // { 'AG-01': { cnc, channels: { 'CH-01': { reading, drawing, status, time, date, ts, history: [] } } } }
-    tolerances: loadJson("CHERRY_PC_TOLERANCES", {}),
-    componentSetup: loadJson("CHERRY_PC_COMPONENT_SETUP", {}),
-    idle: loadJson("CHERRY_PC_IDLE", { idleMinutes: 10, stations: {} }),
-    stationStatus: loadJson("CHERRY_PC_STATION_STATUS", {}),
-    shift: loadJson("CHERRY_PC_SHIFT", {
+  const naturalCollator = (typeof Intl !== "undefined" && Intl.Collator)
+    ? new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
+    : null;
+
+  function compareNatural(a, b) {
+    const sa = String(a ?? "").trim();
+    const sb = String(b ?? "").trim();
+    const cmp = naturalCollator
+      ? naturalCollator.compare(sa, sb)
+      : sa.localeCompare(sb, undefined, { numeric: true, sensitivity: "base" });
+    return cmp !== 0 ? cmp : (sa < sb ? -1 : (sa > sb ? 1 : 0));
+  }
+
+  function sortMasterKeys(dict, labelFn) {
+    const src = dict || {};
+    return Object.keys(src).sort((ka, kb) => {
+      const va = src[ka] || {};
+      const vb = src[kb] || {};
+      const cmp = compareNatural(va.code || va.id || ka, vb.code || vb.id || kb);
+      if (cmp !== 0) return cmp;
+      if (typeof labelFn === "function") {
+        const lCmp = compareNatural(labelFn(va, ka), labelFn(vb, kb));
+        if (lCmp !== 0) return lCmp;
+      }
+      return compareNatural(ka, kb);
+    });
+  }
+
+  function getDefaultIdleConfig() {
+    return { idleMinutes: 10, stations: {}, operationalGrace: {} };
+  }
+
+  function getDefaultShiftConfig() {
+    return {
       preset: "3_shifts",
       shift1: { name: "Shift 1 (Morning)", start: "06:00", end: "14:00" },
       shift2: { name: "Shift 2 (Evening)", start: "14:00", end: "22:00" },
       shift3: { name: "Shift 3 (Night)", start: "22:00", end: "06:00" },
       handoverAlert: true,
       breaks: []
-    }),
-    pendingShift: null,
-    calendar: loadJson("CHERRY_PC_CALENDAR", {
+    };
+  }
+
+  function getDefaultCalendarConfig() {
+    return {
       working_days: { mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: false },
       holidays: [],
       plant_status_override: { is_closed: false, reason: "Normal Production" }
-    }),
-    airgauges: loadJson("CHERRY_PC_AIRGAUGES", {}),
-    machines: loadJson("CHERRY_PC_MACHINES", {}),
-    items: loadJson("CHERRY_PC_ITEMS", {}),
-    processes: loadJson("CHERRY_PC_PROCESSES", {}),
-    operators: loadJson("CHERRY_PC_OPERATORS", {}),
-    customers: loadJson("CHERRY_PC_CUSTOMERS", {}),
-    runChartPanels: loadJson("CHERRY_PC_RUNCHARTS", []),
+    };
+  }
+
+  function clearLegacyCloudLocalStorage() {
+    const keys = [
+      "CHERRY_PC_ORG",
+      "CHERRY_PC_ACCOUNTS",
+      "CHERRY_PC_USER_ACCESS",
+      "CHERRY_PC_TOLERANCES",
+      "CHERRY_PC_COMPONENT_SETUP",
+      "CHERRY_PC_IDLE",
+      "CHERRY_PC_STATION_STATUS",
+      "CHERRY_PC_SHIFT",
+      "CHERRY_PC_CALENDAR",
+      "CHERRY_PC_AIRGAUGES",
+      "CHERRY_PC_MACHINES",
+      "CHERRY_PC_ITEMS",
+      "CHERRY_PC_PROCESSES",
+      "CHERRY_PC_OPERATORS",
+      "CHERRY_PC_CUSTOMERS",
+      "CHERRY_PC_RUNCHARTS"
+    ];
+    keys.forEach((k) => {
+      try { localStorage.removeItem(k); } catch (e) {}
+    });
+  }
+  clearLegacyCloudLocalStorage();
+
+  // ============================================================
+  // GLOBAL APPLICATION STATE (100% Firebase Cloud Authoritative)
+  // ============================================================
+  const State = {
+    currentView: "viewHome",
+    activeSettingsTab: "tabItemMaster",
+    cloudConnected: false,
+    user: loadJson("CHERRY_PC_AUTH_SESSION", null),
+    auth: {
+      organization: null,
+      accounts: {},
+      user_access: {}
+    },
+    measurements: [],      // newest first
+    fleet: {},             // { 'AG-01': { cnc, channels: { 'CH-01': { reading, drawing, status, time, date, ts, history: [] } } } }
+    tolerances: {},
+    componentSetup: {},
+    idle: getDefaultIdleConfig(),
+    idleLogs: {},
+    idleLogFiltered: [],
+    idleLogStationSummary: [],
+    idleLogPreset: "today",
+    idleLogLastCloudSyncMs: 0,
+    stationStatus: {},
+    stationActivityMap: {},
+    recordLiveArrivalMs: {},
+    shift: getDefaultShiftConfig(),
+    pendingShift: null,
+    calendar: getDefaultCalendarConfig(),
+    airgauges: {},
+    machines: {},
+    items: {},
+    processes: {},
+    operators: {},
+    customers: {},
+    runChartPanels: [],
     runChartFullscreen: { open: false, panelIdx: 0, ag: "", ch: "", start: 0, autoFollow: true, winSize: 15 },
     homeShiftFilter: "ALL",
     reportSpcOpen: false,
@@ -233,21 +305,73 @@
     return k;
   }
 
-  function getToleranceFor(ag, ch) {
+  function formatOffsetDisplay(rawOffset) {
+    if (rawOffset === undefined || rawOffset === null || rawOffset === "") return "+00";
+    const s = String(rawOffset).trim();
+    const num = parseInt(s, 10);
+    if (isNaN(num)) return s || "+00";
+    const sign = (num < 0 || (num === 0 && s.charAt(0) === "-")) ? "-" : "+";
+    return sign + String(Math.abs(num)).padStart(2, "0");
+  }
+
+  function findEntryByAgChDrawing(dict, ag, ch, drawingVal, onlyDefined) {
+    if (!dict || typeof dict !== "object") return null;
+    const isOk = (e) => e && typeof e === "object" && (!onlyDefined || e.defined);
     const agId = Core.formatAgId(ag);
     const chId = Core.formatChId(ch);
+    const nomNum = (drawingVal !== undefined && drawingVal !== null && String(drawingVal).trim() !== "")
+      ? parseFloat(drawingVal)
+      : NaN;
+
+    if (!isNaN(nomNum)) {
+      const exactKey = `${agId}|${chId}|${nomNum.toFixed(4)}`;
+      if (isOk(dict[exactKey])) return dict[exactKey];
+      const keys = Object.keys(dict);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (!k.startsWith(`${agId}|${chId}|`)) continue;
+        const entry = dict[k];
+        if (!isOk(entry)) continue;
+        const eNom = parseFloat(entry.nominal !== undefined ? entry.nominal : k.split("|")[2]);
+        if (!isNaN(eNom) && Math.abs(eNom - nomNum) < 0.0002) return entry;
+      }
+      const leg = dict[`${agId}|${chId}`] || dict[`${agId}_${chId}`];
+      if (isOk(leg)) {
+        const legNom = parseFloat(leg.nominal);
+        if (isNaN(legNom) || Math.abs(legNom - nomNum) < 0.0002) return leg;
+      }
+      return null;
+    }
+
+    const leg = dict[`${agId}|${chId}`] || dict[`${agId}_${chId}`];
+    if (isOk(leg)) return leg;
+    const prefixKeys = Object.keys(dict).filter((k) => k.startsWith(`${agId}|${chId}|`) && isOk(dict[k]));
+    if (prefixKeys.length > 0) return dict[prefixKeys[prefixKeys.length - 1]];
+    return null;
+  }
+
+  function getComponentSetupFor(ag, ch, drawingVal) {
+    return findEntryByAgChDrawing(State.componentSetup, ag, ch, drawingVal, false);
+  }
+
+  function getToleranceFor(ag, ch, drawingVal) {
     const t = State.tolerances || {};
-    const specific = t[`${agId}|${chId}`] || t[`${agId}_${chId}`];
-    if (specific && specific.defined) return specific;
-    if (t[agId] && t[agId].defined) return t[agId];
+    const specific = findEntryByAgChDrawing(t, ag, ch, drawingVal, true);
+    if (specific) return specific;
+    const agId = Core.formatAgId(ag);
+    if (t[agId] && t[agId].defined) {
+      const nomNum = parseFloat(drawingVal);
+      const agNom = parseFloat(t[agId].nominal);
+      if (isNaN(nomNum) || isNaN(agNom) || Math.abs(agNom - nomNum) < 0.0002) return t[agId];
+    }
     if (t.GLOBAL && t.GLOBAL.defined) return t.GLOBAL;
     return null;
   }
 
-  function classifyReading(readingVal, ag, ch, fallbackStatus) {
+  function classifyReading(readingVal, ag, ch, fallbackStatus, drawingVal) {
     const v = parseFloat(readingVal);
     if (isNaN(v)) return String(fallbackStatus || "ACCEPTED").toUpperCase();
-    const tol = getToleranceFor(ag, ch);
+    const tol = getToleranceFor(ag, ch, drawingVal);
     if (!tol || !tol.defined) return String(fallbackStatus || "ACCEPTED").toUpperCase();
     const usl = parseFloat(tol.usl);
     const lsl = parseFloat(tol.lsl);
@@ -272,24 +396,17 @@
       const f = State.fleet[ag];
       Object.keys(f.channels || {}).forEach((ch) => ensure(ag, ch, f.cnc));
     });
-    Object.keys(State.tolerances || {}).forEach((k) => {
-      if (k.includes("|")) {
-        const [a, c] = k.split("|");
-        ensure(a, c, "--");
-      }
-    });
-    Object.keys(State.componentSetup || {}).forEach((k) => {
-      if (k.includes("|")) {
-        const [a, c] = k.split("|");
-        ensure(a, c, "--");
-      }
-    });
-    Object.keys((State.idle && State.idle.stations) || {}).forEach((k) => {
-      if (k.includes("|")) {
-        const [a, c] = k.split("|");
-        ensure(a, c, "--");
-      }
-    });
+    const addKeyDict = (dict) => {
+      Object.keys(dict || {}).forEach((k) => {
+        if (k.includes("|")) {
+          const parts = k.split("|");
+          ensure(parts[0], parts[1], "--");
+        }
+      });
+    };
+    addKeyDict(State.tolerances);
+    addKeyDict(State.componentSetup);
+    addKeyDict(State.idle && State.idle.stations);
     return map;
   }
 
@@ -327,6 +444,14 @@
     return { operational: true, reason: "", customNote: "" };
   }
 
+  function getStationGraceMs(ag, ch) {
+    const agId = Core.formatAgId(ag);
+    const chId = Core.formatChId(ch);
+    const key = `${agId}|${chId}`;
+    const gMap = (State.idle && State.idle.operationalGrace) || {};
+    return Math.max(Number(gMap[key] || 0), Number(gMap[`${agId}|${chId}`.replace("|", "_")] || 0), Number(gMap[`${agId}|ALL`] || 0), 0);
+  }
+
   // ============================================================
   // FIREBASE LIVE SNAPSHOT HANDLERS
   // ============================================================
@@ -351,13 +476,12 @@
       State.auth.organization = authData.organization || null;
       State.auth.accounts = authData.accounts || {};
       State.auth.user_access = authData.user_access || {};
-      saveJson("CHERRY_PC_ORG", State.auth.organization);
-      saveJson("CHERRY_PC_ACCOUNTS", State.auth.accounts);
-      saveJson("CHERRY_PC_USER_ACCESS", State.auth.user_access);
+      clearLegacyCloudLocalStorage();
 
-      // Authoritative revocation check: if current signed-in user no longer exists in cleared DB, lock session!
+      // Authoritative revocation & PC Admin-only check
       if (State.user && State.user.email) {
-        if (!findAccountByEmail(State.user.email)) {
+        const syncedAcc = findAccountByEmail(State.user.email);
+        if (!syncedAcc || String(syncedAcc.role || State.user.role || "").toLowerCase() !== "admin") {
           State.user = null;
           saveJson("CHERRY_PC_AUTH_SESSION", null);
           showAuthGate();
@@ -369,12 +493,18 @@
   };
 
   window.onCloudConfigSnapshot = function (cfg) {
-    if (!cfg || typeof cfg !== "object") return;
+    const safeCfg = (cfg && typeof cfg === "object") ? cfg : {};
     const restorePipeKeys = (obj) => {
       if (!obj || typeof obj !== "object") return {};
       const out = {};
       Object.keys(obj).forEach((k) => {
-        const norm = k.replace(/^(AG-\d+)_(CH-\d+)$/, "$1|$2");
+        const norm = String(k).replace(/^(AG-\d+)[_|](CH-\d+)(?:[_|](\d+(?:[_.]\d+)?))?$/i, (all, a, c, numRaw) => {
+          if (numRaw !== undefined) {
+            const n = parseFloat(String(numRaw).replace("_", "."));
+            if (!isNaN(n)) return `${a.toUpperCase()}|${c.toUpperCase()}|${n.toFixed(4)}`;
+          }
+          return `${a.toUpperCase()}|${c.toUpperCase()}`;
+        });
         out[norm] = obj[k];
       });
       return out;
@@ -397,52 +527,193 @@
       return out;
     };
 
-    if (cfg.tolerances) { State.tolerances = restorePipeKeys(cfg.tolerances); saveJson("CHERRY_PC_TOLERANCES", State.tolerances); }
-    if (cfg.component_setup) { State.componentSetup = restorePipeKeys(cfg.component_setup); saveJson("CHERRY_PC_COMPONENT_SETUP", State.componentSetup); }
-    if (cfg.idle) {
-      const idl = Object.assign({ idleMinutes: 10, stations: {} }, cfg.idle);
+    clearLegacyCloudLocalStorage();
+
+    State.tolerances = (safeCfg.tolerances && typeof safeCfg.tolerances === "object")
+      ? restorePipeKeys(safeCfg.tolerances)
+      : {};
+    State.componentSetup = (safeCfg.component_setup && typeof safeCfg.component_setup === "object")
+      ? restorePipeKeys(safeCfg.component_setup)
+      : {};
+
+    if (safeCfg.idle && typeof safeCfg.idle === "object") {
+      const idl = Object.assign(getDefaultIdleConfig(), safeCfg.idle);
       idl.stations = restorePipeKeys(idl.stations || {});
+      idl.operationalGrace = restorePipeKeys(idl.operationalGrace || {});
       State.idle = idl;
-      saveJson("CHERRY_PC_IDLE", State.idle);
+    } else {
+      State.idle = getDefaultIdleConfig();
     }
-    if (cfg.station_status) { State.stationStatus = restorePipeKeys(cfg.station_status); saveJson("CHERRY_PC_STATION_STATUS", State.stationStatus); }
-    if (cfg.shift) { State.shift = Object.assign({}, State.shift, cfg.shift); saveJson("CHERRY_PC_SHIFT", State.shift); }
-    if (cfg.operators) { State.operators = normalizeMasterDict(cfg.operators, "id"); saveJson("CHERRY_PC_OPERATORS", State.operators); }
-    if (cfg.machines) { State.machines = normalizeMasterDict(cfg.machines, "code"); saveJson("CHERRY_PC_MACHINES", State.machines); }
-    if (cfg.items) { State.items = normalizeMasterDict(cfg.items, "code"); saveJson("CHERRY_PC_ITEMS", State.items); }
-    if (cfg.processes) { State.processes = normalizeMasterDict(cfg.processes, "id"); saveJson("CHERRY_PC_PROCESSES", State.processes); }
-    if (cfg.customers) { State.customers = normalizeMasterDict(cfg.customers, "code"); saveJson("CHERRY_PC_CUSTOMERS", State.customers); }
-    if (cfg.airgauges) { State.airgauges = normalizeMasterDict(cfg.airgauges, "id"); saveJson("CHERRY_PC_AIRGAUGES", State.airgauges); }
-    if (cfg.plant_calendar) {
-      State.calendar = Object.assign({
-        working_days: { mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: false },
-        holidays: [],
-        plant_status_override: { is_closed: false, reason: "Normal Production" }
-      }, cfg.plant_calendar);
-      saveJson("CHERRY_PC_CALENDAR", State.calendar);
+
+    State.stationStatus = (safeCfg.station_status && typeof safeCfg.station_status === "object")
+      ? restorePipeKeys(safeCfg.station_status)
+      : {};
+
+    const prevShiftSig = JSON.stringify(State.shift || {});
+    if (safeCfg.shift && typeof safeCfg.shift === "object") {
+      const nextShift = Object.assign(getDefaultShiftConfig(), safeCfg.shift);
+      if (Array.isArray(safeCfg.shift.breaks)) {
+        nextShift.breaks = safeCfg.shift.breaks.filter(Boolean);
+      } else if (safeCfg.shift.breaks && typeof safeCfg.shift.breaks === "object") {
+        nextShift.breaks = Object.values(safeCfg.shift.breaks).filter(Boolean);
+      } else {
+        nextShift.breaks = [];
+      }
+      State.shift = nextShift;
+    } else {
+      State.shift = getDefaultShiftConfig();
+    }
+    if (JSON.stringify(State.shift || {}) !== prevShiftSig) {
+      State.pendingShift = null;
+    }
+
+    State.operators = (safeCfg.operators && typeof safeCfg.operators === "object") ? normalizeMasterDict(safeCfg.operators, "id") : {};
+    State.machines = (safeCfg.machines && typeof safeCfg.machines === "object") ? normalizeMasterDict(safeCfg.machines, "code") : {};
+    State.items = (safeCfg.items && typeof safeCfg.items === "object") ? normalizeMasterDict(safeCfg.items, "code") : {};
+    State.processes = (safeCfg.processes && typeof safeCfg.processes === "object") ? normalizeMasterDict(safeCfg.processes, "id") : {};
+    State.customers = (safeCfg.customers && typeof safeCfg.customers === "object") ? normalizeMasterDict(safeCfg.customers, "code") : {};
+    State.airgauges = (safeCfg.airgauges && typeof safeCfg.airgauges === "object") ? normalizeMasterDict(safeCfg.airgauges, "id") : {};
+
+    if (safeCfg.plant_calendar && typeof safeCfg.plant_calendar === "object") {
+      const nextCal = Object.assign(getDefaultCalendarConfig(), safeCfg.plant_calendar);
+      if (Array.isArray(safeCfg.plant_calendar.holidays)) {
+        nextCal.holidays = safeCfg.plant_calendar.holidays.filter(Boolean);
+      } else if (safeCfg.plant_calendar.holidays && typeof safeCfg.plant_calendar.holidays === "object") {
+        nextCal.holidays = Object.values(safeCfg.plant_calendar.holidays).filter(Boolean);
+      } else {
+        nextCal.holidays = [];
+      }
+      State.calendar = nextCal;
+    } else {
+      State.calendar = getDefaultCalendarConfig();
+    }
+
+    const rawRc = safeCfg.run_charts;
+    const rcList = Array.isArray(rawRc)
+      ? rawRc.filter(Boolean)
+      : (rawRc && typeof rawRc === "object" ? Object.values(rawRc).filter(Boolean) : []);
+    if (rcList.length > 0) {
+      const prevPanels = Array.isArray(State.runChartPanels) ? State.runChartPanels : [];
+      State.runChartPanels = rcList.map((p, idx) => {
+        const prev = prevPanels[idx];
+        const keepUi = prev && prev.ag === (p.ag || "") && prev.ch === (p.ch || "");
+        return {
+          ag: p.ag || "",
+          ch: p.ch || "",
+          start: keepUi ? prev.start : 0,
+          autoFollow: keepUi ? prev.autoFollow : true
+        };
+      });
+    } else {
+      State.runChartPanels = [];
+    }
+
+    if (safeCfg.station_activity && typeof safeCfg.station_activity === "object") {
+      const cloudAct = restorePipeKeys(safeCfg.station_activity);
+      const mergedAct = Object.assign({}, State.stationActivityMap || {});
+      Object.keys(cloudAct).forEach((k) => {
+        const ts = Number(cloudAct[k] || 0);
+        if (ts > (mergedAct[k] || 0)) mergedAct[k] = ts;
+      });
+      State.stationActivityMap = mergedAct;
+    } else if (Object.keys(safeCfg).length === 0) {
+      State.stationActivityMap = {};
+      State.recordLiveArrivalMs = {};
+    }
+
+    if (safeCfg.idle_logs && typeof safeCfg.idle_logs === "object") {
+      const nextLogs = {};
+      Object.keys(safeCfg.idle_logs).forEach((dIso) => {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dIso) && safeCfg.idle_logs[dIso] && typeof safeCfg.idle_logs[dIso] === "object") {
+          nextLogs[dIso] = safeCfg.idle_logs[dIso];
+        }
+      });
+      State.idleLogs = nextLogs;
+    } else if (Object.keys(safeCfg).length === 0) {
+      State.idleLogs = {};
     }
 
     reclassifyAllMeasurements();
     refreshAllVisibleViews();
   };
 
-  window.onCloudMeasurementsSnapshot = function (rawMap) {
+  let _lastCloudActSyncMs = 0;
+  let _cloudActSyncTimer = null;
+  function syncStationActivityToCloud(force) {
+    if (!window.CHERRY_PC_CLOUD || !window.CHERRY_PC_CLOUD.isFirebase || !window.CHERRY_PC_CLOUD.config.writeStationActivity) return;
+    const now = Date.now();
+    const doWrite = () => {
+      _lastCloudActivityFlush();
+    };
+    const _lastCloudActivityFlush = () => {
+      _lastCloudActSyncMs = Date.now();
+      _cloudActSyncTimer = null;
+      window.CHERRY_PC_CLOUD.config.writeStationActivity(State.stationActivityMap || {});
+    };
+    if (force || (now - _lastCloudActSyncMs >= 2000)) {
+      if (_cloudActSyncTimer) { clearTimeout(_cloudActSyncTimer); _cloudActSyncTimer = null; }
+      doWrite();
+    } else if (!_cloudActSyncTimer) {
+      _cloudActSyncTimer = setTimeout(doWrite, 2000 - (now - _lastCloudActSyncMs));
+    }
+  }
+
+  window.onCloudLatestReadingLive = function (payload, arrivedAt) {
+    if (!payload || typeof payload !== "object") return;
+    const ag = Core.formatAgId(payload.airgauge_id || payload.ag_id || payload.gauge_id || 1);
+    const ch = Core.formatChId(payload.channel_no || payload.ch_no || payload.channel || 1);
+    const key = `${ag}|${ch}`;
+    const ts = arrivedAt || Date.now();
+    if (!State.stationActivityMap) State.stationActivityMap = {};
+    State.stationActivityMap[key] = Math.max(State.stationActivityMap[key] || 0, ts);
+    syncStationActivityToCloud(false);
+    rebuildAlerts();
+    refreshAllVisibleViews();
+  };
+
+  window.onCloudMeasurementsSnapshot = function (rawMap, liveInfo) {
     const list = [];
-    if (rawMap && typeof rawMap === "object") {
+    const byRec = (liveInfo && liveInfo.byRecordId) || {};
+    const nowMs = Date.now();
+    let hadLiveArrival = false;
+
+    if (!rawMap || typeof rawMap !== "object" || Object.keys(rawMap).length === 0) {
+      State.stationActivityMap = {};
+      State.recordLiveArrivalMs = {};
+    } else {
+      if (!State.stationActivityMap) State.stationActivityMap = {};
+      if (!State.recordLiveArrivalMs) State.recordLiveArrivalMs = {};
       Object.keys(rawMap).forEach((recId) => {
         const r = rawMap[recId];
         if (!r || typeof r !== "object") return;
         const ag = Core.formatAgId(r.airgauge_id || r.ag_id || r.gauge_id || 1);
         const ch = Core.formatChId(r.channel_no || r.ch_no || r.channel || 1);
+        const stKey = `${ag}|${ch}`;
         const reading = r.reading_val !== undefined ? Number(r.reading_val).toFixed(4) : (r.reading_str || r.reading || "0.0000");
         const drawing = r.drawing_val !== undefined ? Number(r.drawing_val).toFixed(4) : (r.drawing_str || r.drawing || "25.0000");
         const rawSt = String(r.status || "ACCEPTED").toUpperCase();
-        const status = classifyReading(reading, ag, ch, rawSt);
+        const status = classifyReading(reading, ag, ch, rawSt, drawing);
         const date = r.date || Core.formatIsoToDmy(Core.getTodayIso(r.timestamp));
         const time = r.time || "00:00:00";
-        const ts = Core.parseRecordMs(date, time, r.timestamp);
+        const parsedMs = Core.parseRecordMs(date, time, r.timestamp);
 
-        const compCfg = State.componentSetup[`${ag}|${ch}`] || {};
+        const src = String(r.source || "").toUpperCase();
+        const isUsbImport = (src === "USB_PC" || src === "USB_TXT");
+        const rawCloudTs = (!isUsbImport && r.timestamp !== undefined && r.timestamp !== null) ? Number(r.timestamp) : 0;
+        const cloudTs = (rawCloudTs > 1577836800000 && rawCloudTs <= nowMs + 60000) ? rawCloudTs : 0;
+        const liveTs = byRec[recId] || State.recordLiveArrivalMs[recId] || 0;
+        if (byRec[recId]) {
+          State.recordLiveArrivalMs[recId] = byRec[recId];
+          State.stationActivityMap[stKey] = Math.max(State.stationActivityMap[stKey] || 0, byRec[recId]);
+          hadLiveArrival = true;
+        }
+        const ts = Math.max(parsedMs, cloudTs, liveTs);
+
+        const rawMachine = r.machine_id || r.cnc_id || "";
+        const rawItem = r.item_name || "";
+        const rawCustomer = r.customer_name || "";
+        const rawProcess = r.process_name || "";
+        const compCfg = getComponentSetupFor(ag, ch, drawing) || {};
         list.push({
           id: recId,
           agId: ag,
@@ -450,12 +721,17 @@
           reading,
           drawing,
           offset: r.offset_val !== undefined ? String(r.offset_val) : "0",
+          rawStatus: rawSt,
           status,
-          machine_id: r.machine_id || r.cnc_id || compCfg.machine_id || "--",
+          rawMachine,
+          rawItem,
+          rawCustomer,
+          rawProcess,
+          machine_id: rawMachine || compCfg.machine_id || "--",
           component_id: r.component_id || r.comp_id || "PART",
-          item: r.item_name || compCfg.item_name || "",
-          customer: r.customer_name || compCfg.customer_name || "",
-          process: r.process_name || compCfg.process_name || "",
+          item: rawItem || compCfg.item_name || "",
+          customer: rawCustomer || compCfg.customer_name || "",
+          process: rawProcess || compCfg.process_name || "",
           user_id: r.user_id || r.operator || "--",
           date,
           dateIso: Core.parseDateStrToIso(date),
@@ -464,6 +740,10 @@
           source: r.source || "CLOUD"
         });
       });
+    }
+
+    if (hadLiveArrival) {
+      syncStationActivityToCloud(false);
     }
 
     list.sort((a, b) => b.ts - a.ts);
@@ -475,7 +755,12 @@
 
   function reclassifyAllMeasurements() {
     State.measurements.forEach((m) => {
-      m.status = classifyReading(m.reading, m.agId, m.chId, m.status);
+      const compCfg = getComponentSetupFor(m.agId, m.chId, m.drawing) || {};
+      m.machine_id = m.rawMachine || compCfg.machine_id || m.machine_id || "--";
+      m.item = m.rawItem || compCfg.item_name || m.item || "";
+      m.customer = m.rawCustomer || compCfg.customer_name || m.customer || "";
+      m.process = m.rawProcess || compCfg.process_name || m.process || "";
+      m.status = classifyReading(m.reading, m.agId, m.chId, m.rawStatus || m.status, m.drawing);
     });
     rebuildFleetFromMeasurements();
     rebuildAlerts();
@@ -531,12 +816,15 @@
     Object.keys(map).sort().forEach((ag) => {
       Object.keys(map[ag].channels).sort().forEach((ch) => {
         const chData = (State.fleet[ag] && State.fleet[ag].channels && State.fleet[ag].channels[ch]) || null;
+        const stKey = `${ag}|${ch}`;
         const opSt = getStationOpStatus(ag, ch);
         const lim = getStationIdleLimit(ag, ch);
-        const evalSt = Core.evaluateStationIdle(chData ? chData.ts : null, nowMs, lim.idleMinutes, State.shift, !opSt.operational, State.calendar);
+        const graceMs = getStationGraceMs(ag, ch);
+        const lastActivityTs = Math.max(chData ? (chData.ts || 0) : 0, (State.stationActivityMap && State.stationActivityMap[stKey]) || 0);
+        const evalSt = Core.evaluateStationIdle(lastActivityTs || null, nowMs, lim.idleMinutes, State.shift, !opSt.operational, State.calendar, graceMs);
 
         if (!opSt.operational) nonOpCount++;
-        else if (evalSt.isClosed) { /* Plant is closed / holiday: idle is muted */ }
+        else if (evalSt.isClosed || evalSt.offShift || evalSt.onBreak) { /* Muted during Holiday, Off-Shift, or Break */ }
         else if (evalSt.isIdle) idleCount++;
         else activeCount++;
 
@@ -562,7 +850,7 @@
     const { results } = evaluateAllStationsStatus();
 
     results.forEach((r) => {
-      if (r.evalSt.isIdle) {
+      if (r.evalSt.isIdle && !r.evalSt.nonOp && !r.evalSt.isClosed && !r.evalSt.offShift && !r.evalSt.onBreak) {
         alerts.push({
           type: "IDLE",
           ag: r.ag,
@@ -625,12 +913,14 @@
     if ($("headerUserRole")) $("headerUserRole").textContent = role;
     if ($("logoutUserDesc")) $("logoutUserDesc").textContent = `Signed in as ${name} (${u.email}) · Role: ${role}`;
     if ($("homeOrgSubtitle")) {
-      const orgName = (State.auth.organization && State.auth.organization.name) || "Cherry Precision Products";
+      const orgName = (State.auth.organization && (State.auth.organization.companyName || State.auth.organization.name)) || "Cherry Precision Products";
       $("homeOrgSubtitle").textContent = `Organization: ${orgName}`;
     }
-    // Role-based access control: Users cannot access Admin Settings
+    // PC Cloud Workstation is strictly Admin-only (Settings & General Settings always available)
     const navSet = $("navSettingsBtn");
+    const navGen = $("navGeneralSettingsBtn");
     if (navSet) navSet.style.display = (role === "ADMIN") ? "" : "none";
+    if (navGen) navGen.style.display = (role === "ADMIN") ? "" : "none";
   }
 
   function setupAuthEvents() {
@@ -638,7 +928,6 @@
     const tabReg = $("authTabRegister");
     const formIn = $("authSignInForm");
     const formReg = $("authRegisterForm");
-    const regRole = $("authRegRole");
     const regKeyGrp = $("authRegAdminKeyGroup");
 
     tabIn.addEventListener("click", () => {
@@ -655,17 +944,28 @@
       tabIn.classList.remove("active");
       formIn.style.display = "none";
       formReg.style.display = "";
-      if (State.auth.organization && State.auth.organization.name && !$("authRegOrg").value) {
-        $("authRegOrg").value = State.auth.organization.name;
+      if (State.auth.organization && (State.auth.organization.companyName || State.auth.organization.name) && !$("authRegOrg").value) {
+        $("authRegOrg").value = State.auth.organization.companyName || State.auth.organization.name;
       }
     });
 
-    regRole.addEventListener("change", () => {
-      regKeyGrp.style.display = (regRole.value === "admin") ? "" : "none";
+    if (regKeyGrp) regKeyGrp.style.display = "";
+
+    const EYE_OPEN_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`;
+    const EYE_OFF_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
+    document.querySelectorAll(".pw-eye-btn[data-eye-target]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const inp = $(btn.getAttribute("data-eye-target"));
+        if (!inp) return;
+        const show = inp.type === "password";
+        inp.type = show ? "text" : "password";
+        btn.innerHTML = show ? EYE_OFF_SVG : EYE_OPEN_SVG;
+        btn.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      });
     });
 
     $("authForgotBtn").addEventListener("click", () => {
-      showToast("Contact your Plant Admin or re-verify with Admin Passkey (cherry@123) in New Setup.", "ok");
+      showToast("Contact your Plant Admin or re-verify with Admin Passkey (cherry@admin) in New Setup.", "ok");
     });
 
     formIn.addEventListener("submit", async (e) => {
@@ -699,10 +999,16 @@
         return;
       }
 
+      const accRole = String(acc.role || "admin").toLowerCase();
+      if (accRole !== "admin") {
+        setAuthError("PC Cloud Workstation is for Admin accounts only. Please use Cherry Mobile Cloud for User access.");
+        return;
+      }
+
       State.user = {
         email: normalizeAuthEmail(acc.email || email),
         fullName: acc.fullName || acc.name || email,
-        role: acc.role || "admin",
+        role: "admin",
         mobile: normalizeMobileNumber(acc.mobile || "")
       };
       saveJson("CHERRY_PC_AUTH_SESSION", State.user);
@@ -715,15 +1021,28 @@
       e.preventDefault();
       setAuthError("");
       const org = $("authRegOrg").value.trim();
-      const role = $("authRegRole").value;
+      const role = "admin";
       const fullName = $("authRegName").value.trim();
       const mobile = normalizeMobileNumber($("authRegMobile").value);
       const email = normalizeAuthEmail($("authRegEmail").value);
       const pass = $("authRegPass").value;
+      const confirmPass = $("authRegConfirmPass") ? $("authRegConfirmPass").value : "";
       const adminKey = $("authRegAdminKey").value;
 
-      if (!org || !fullName || !email || pass.length < 6) {
-        setAuthError("Fill all fields (password must be at least 6 characters).");
+      if (!org || !fullName || !email || !pass || !confirmPass) {
+        setAuthError("Please fill all required fields.");
+        return;
+      }
+      const hasUpper = /[A-Z]/.test(pass);
+      const hasLower = /[a-z]/.test(pass);
+      const hasDigit = /[0-9]/.test(pass);
+      const hasSpecial = /[^A-Za-z0-9]/.test(pass);
+      if (pass.length < 4 || !hasUpper || !hasLower || !hasDigit || !hasSpecial) {
+        setAuthError("Password must be at least 4 characters and include 1 uppercase, 1 lowercase, 1 number, and 1 special character.");
+        return;
+      }
+      if (pass !== confirmPass) {
+        setAuthError("Password and Confirm Password do not match.");
         return;
       }
       if (mobile.length < 10) {
@@ -738,16 +1057,9 @@
         }
       } catch (err) {}
 
-      if (role === "admin") {
-        if (adminKey !== ADMIN_PASSKEY) {
-          setAuthError("Invalid Admin Passkey. Only authorized Admins can register.");
-          return;
-        }
-      } else {
-        if (!State.auth.user_access || !State.auth.user_access[mobile]) {
-          setAuthError(`Mobile (${mobile}) is not authorized. Ask an Admin to add your mobile under Settings → User Access first.`);
-          return;
-        }
+      if (adminKey !== ADMIN_PASSKEY) {
+        setAuthError("Invalid Admin Passkey. Only authorized Admins can register on PC Cloud.");
+        return;
       }
 
       const key = encodeFirebaseSafeKey(email);
@@ -765,10 +1077,8 @@
       };
       State.auth.accounts[key] = acc;
       if (!State.auth.organization) {
-        State.auth.organization = { name: org, createdAt: nowMs };
+        State.auth.organization = { name: org, companyName: org, createdAt: nowMs };
       }
-      saveJson("CHERRY_PC_ACCOUNTS", State.auth.accounts);
-      saveJson("CHERRY_PC_ORG", State.auth.organization);
 
       if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) {
         await window.CHERRY_PC_CLOUD.auth.writeOrganization(State.auth.organization);
@@ -787,8 +1097,9 @@
   // NAVIGATION
   // ============================================================
   const VIEW_TITLES = {
-    viewHome: ["Home Dashboard", "CHERRY PRECISION · PC CLOUD WORKSTATION"],
-    viewSettings: ["Settings & Plant Masters", "COMPONENT SETTINGS · GENERAL SETTINGS"],
+    viewHome: ["Home Dashboard", "CHERRY PRECISION · PC CLOUD ADMIN WORKSTATION"],
+    viewSettings: ["Settings · Component & Masters", "COMPONENT SETUP · MACHINE · ITEM · OPERATOR · CUSTOMER MASTERS"],
+    viewGeneralSettings: ["General Settings", "IDLE TIME · SHIFT & BREAKS · CALENDAR · INACTIVE LOG · USER ACCESS"],
     viewRunChart: ["Live Run Chart Wall", "MULTI-GAUGE REAL-TIME SPC STREAMING CHARTS"],
     viewLiveData: ["Live Data Monitor", "REAL-TIME STATION CARDS & MEASUREMENT STREAM"],
     viewUsbData: ["USB Data Import", "PARSE CHERRY .TXT / .CSV FILES & SYNC TO CLOUD"],
@@ -798,36 +1109,59 @@
     viewLogout: ["Logout", "SESSION MANAGEMENT"]
   };
 
+  function syncSettingsNavHighlight(catKey) {
+    const activeNav = (catKey === "catGeneral") ? "viewGeneralSettings" : "viewSettings";
+    document.querySelectorAll(".sidebar .nav-btn[data-nav]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-nav") === activeNav);
+    });
+    const meta = VIEW_TITLES[activeNav] || VIEW_TITLES.viewSettings;
+    if ($("headerPageTitle")) $("headerPageTitle").textContent = meta[0];
+    if ($("headerPageSub")) $("headerPageSub").textContent = meta[1];
+  }
+
   function navigateTo(viewId, settingsSubTab) {
     if (viewId === "viewAnalysis") {
       State.reportSpcOpen = true;
       viewId = "viewReports";
     }
-    if (viewId === "viewSettings" && State.user && String(State.user.role).toLowerCase() !== "admin") {
+    const isSettingsRoute = (viewId === "viewSettings" || viewId === "viewGeneralSettings");
+    if (isSettingsRoute && State.user && String(State.user.role).toLowerCase() !== "admin") {
       showToast("Admin access required for Settings.", "err");
       return;
     }
-    State.currentView = viewId;
+    const navKey = viewId;
+    const domViewId = (viewId === "viewGeneralSettings") ? "viewSettings" : viewId;
+    State.currentView = domViewId;
     document.querySelectorAll(".page-view").forEach((el) => {
-      el.classList.toggle("active", el.id === viewId);
+      el.classList.toggle("active", el.id === domViewId);
     });
     document.querySelectorAll(".sidebar .nav-btn[data-nav]").forEach((btn) => {
-      btn.classList.toggle("active", btn.getAttribute("data-nav") === viewId);
+      btn.classList.toggle("active", btn.getAttribute("data-nav") === navKey);
     });
-    const meta = VIEW_TITLES[viewId] || ["Cherry SPC", "PC CLOUD"];
+    const meta = VIEW_TITLES[navKey] || ["Cherry SPC", "PC CLOUD"];
     if ($("headerPageTitle")) $("headerPageTitle").textContent = meta[0];
     if ($("headerPageSub")) $("headerPageSub").textContent = meta[1];
 
-    if (viewId === "viewSettings" && settingsSubTab) {
-      switchSettingsTab(settingsSubTab);
+    if (viewId === "viewGeneralSettings") {
+      if (settingsSubTab) {
+        switchSettingsTab(settingsSubTab);
+      } else {
+        switchSettingsCategory("catGeneral");
+      }
+    } else if (viewId === "viewSettings") {
+      if (settingsSubTab) {
+        switchSettingsTab(settingsSubTab);
+      } else {
+        switchSettingsCategory("catComponent");
+      }
     }
     refreshAllVisibleViews();
   }
   window.pcNavigateTo = navigateTo;
 
   const SETTINGS_CATEGORIES = {
-    catComponent: ["tabComponentSetup", "tabMachineMaster", "tabItemMaster", "tabOperatorMaster", "tabCustomerMaster"],
-    catGeneral: ["tabIdleTime", "tabShiftTime", "tabPlantCalendar", "tabIdleLog", "tabUserAccess"]
+    catComponent: ["tabItemMaster", "tabCustomerMaster", "tabMachineMaster", "tabOperatorMaster", "tabComponentSetup"],
+    catGeneral: ["tabIdleTime", "tabIdleLog", "tabShiftTime", "tabPlantCalendar", "tabUserAccess"]
   };
   State.activeSettingsCategory = "catComponent";
 
@@ -840,6 +1174,10 @@
     const subGen = $("subbarGeneral");
     if (subComp) subComp.style.display = (catKey === "catComponent") ? "flex" : "none";
     if (subGen) subGen.style.display = (catKey === "catGeneral") ? "flex" : "none";
+
+    if (State.currentView === "viewSettings") {
+      syncSettingsNavHighlight(catKey);
+    }
 
     const tabsInCat = SETTINGS_CATEGORIES[catKey] || [];
     if (!tabsInCat.includes(State.activeSettingsTab)) {
@@ -864,6 +1202,9 @@
       const subGen = $("subbarGeneral");
       if (subComp) subComp.style.display = (catKey === "catComponent") ? "flex" : "none";
       if (subGen) subGen.style.display = (catKey === "catGeneral") ? "flex" : "none";
+    }
+    if (State.currentView === "viewSettings") {
+      syncSettingsNavHighlight(catKey);
     }
 
     State.activeSettingsTab = tabId;
@@ -905,7 +1246,9 @@
     const { results, activeCount, idleCount } = evaluateAllStationsStatus();
     $("homeActiveCount").textContent = String(activeCount);
     $("homeIdleCount").textContent = String(idleCount);
-    $("homeKpiFleetMeta").textContent = `${results.length} channel(s) · Last ${shiftBuckets.shiftCount} shift${shiftBuckets.shiftCount > 1 ? "s" : ""} today`;
+    $("homeKpiFleetMeta").textContent = shiftBuckets.mode === "rolling_3_shifts"
+      ? `${results.length} channel(s) · Rolling 3 shifts`
+      : `${results.length} channel(s) · Full date (${todayDmy})`;
 
     const calSt = Core.getPlantCalendarStatus(Date.now(), State.calendar);
     const shBadge = $("homeShiftBadge");
@@ -920,7 +1263,17 @@
       $("homeShiftWindow").textContent = "Inactivity Alarms Muted";
     } else {
       const sh = Core.getActiveShiftAt(Date.now(), State.shift);
-      if (sh.active && sh.shift) {
+      const brk = Core.getActiveBreakAt(Date.now(), State.shift);
+      if (brk.onBreak && brk.breakItem) {
+        if (shBadge) {
+          shBadge.className = "badge badge-rework";
+          shBadge.style.background = "";
+          shBadge.style.color = "";
+          shBadge.textContent = "⏸️ ON BREAK";
+        }
+        $("homeShiftName").textContent = brk.breakItem.name || "Scheduled Break";
+        $("homeShiftWindow").textContent = `${brk.breakItem.start} – ${brk.breakItem.end} · Idle Muted`;
+      } else if (sh.active && sh.shift) {
         if (shBadge) {
           shBadge.className = "badge badge-accept";
           shBadge.style.background = "";
@@ -941,25 +1294,40 @@
       }
     }
 
-    // Home Hero shows strictly today's configured shifts latest reading
+  // Home Hero shows strictly today's configured shifts latest reading
     const latest = todayRows[0] || null;
     if (latest) {
       $("homeHeroAg").textContent = latest.agId;
       $("homeHeroCh").textContent = latest.chId;
       $("homeHeroReading").textContent = latest.reading;
       $("homeHeroDrawing").textContent = `${latest.drawing} mm`;
+      const offStr = formatOffsetDisplay(latest.offset !== undefined ? latest.offset : latest.offset_val);
+      const offNum = parseInt(offStr, 10);
+      const offEl = $("homeHeroOffset");
+      if (offEl) {
+        offEl.textContent = offStr;
+        offEl.style.color = offNum > 0 ? "#D97706" : (offNum < 0 ? "#2563EB" : "#059669");
+      }
       $("homeHeroMachine").textContent = resolveMachineName(latest.machine_id);
       $("homeHeroOperator").textContent = resolveOperatorName(latest.user_id);
       $("homeHeroItem").textContent = latest.item || "--";
       $("homeHeroTime").textContent = `${latest.shiftName} · ${latest.date} · ${latest.time}`;
       const stEl = $("homeHeroStatus");
       stEl.textContent = latest.status;
+      const heroCls = latest.status === "REJECTED" ? "st-rejected" : (latest.status === "REWORK" ? "st-rework" : "st-accepted");
       stEl.className = "badge " + (latest.status === "REJECTED" ? "badge-reject" : (latest.status === "REWORK" ? "badge-rework" : "badge-accept"));
+      const heroCard = $("homeHeroCard");
+      if (heroCard) heroCard.className = `hero-reading-card ${heroCls}`;
     } else {
       $("homeHeroAg").textContent = "--";
       $("homeHeroCh").textContent = "--";
       $("homeHeroReading").textContent = "--.----";
       $("homeHeroDrawing").textContent = "--.---- mm";
+      const offEl = $("homeHeroOffset");
+      if (offEl) {
+        offEl.textContent = "+00";
+        offEl.style.color = "";
+      }
       $("homeHeroMachine").textContent = "--";
       $("homeHeroOperator").textContent = "--";
       $("homeHeroItem").textContent = "--";
@@ -967,6 +1335,8 @@
       const stEl = $("homeHeroStatus");
       stEl.textContent = "NO DATA";
       stEl.className = "badge badge-nonop";
+      const heroCard = $("homeHeroCard");
+      if (heroCard) heroCard.className = "hero-reading-card";
     }
 
     // Today's Shift-Wise Production Table (1 / 2 / 3 shifts based on shift preset)
@@ -977,20 +1347,29 @@
 
     const subEl = $("homeShiftTableSub");
     if (subEl) {
-      const nSh = shiftBuckets.shiftCount;
-      subEl.textContent = `Today (${todayDmy}) · Last ${nSh} configured shift${nSh > 1 ? "s" : ""} · ${total} reading${total === 1 ? "" : "s"}`;
+      if (shiftBuckets.mode === "rolling_3_shifts") {
+        const names = shiftBuckets.shifts.map((s) => s.pillLabel).join(" · ");
+        subEl.textContent = `${names} · ${total} reading${total === 1 ? "" : "s"}`;
+      } else {
+        subEl.textContent = `Full Date (${todayDmy}) · ${total} reading${total === 1 ? "" : "s"}`;
+      }
     }
 
     const tabsEl = $("homeShiftTabs");
     if (tabsEl) {
       const pills = [];
-      if (shiftBuckets.shiftCount > 1) {
-        pills.push(`<button type="button" class="home-shift-pill ${State.homeShiftFilter === "ALL" ? "active" : ""}" data-hshift="ALL">All ${shiftBuckets.shiftCount} Shifts</button>`);
+      if (shiftBuckets.isGeneral) {
+        const gs = shiftBuckets.shifts[0];
+        const gsWin = gs ? `${gs.start}–${gs.end}` : "Full Date";
+        pills.push(`<button type="button" class="home-shift-pill active" data-hshift="ALL">Full Date (${Core.escapeHtml(todayDmy)}) · GS (${Core.escapeHtml(gsWin)})</button>`);
+      } else {
+        const allLabel = shiftBuckets.mode === "rolling_3_shifts" ? "All 3 Shifts" : `Full Date (${todayDmy})`;
+        pills.push(`<button type="button" class="home-shift-pill ${State.homeShiftFilter === "ALL" ? "active" : ""}" data-hshift="ALL">${Core.escapeHtml(allLabel)}</button>`);
+        shiftBuckets.shifts.forEach((s) => {
+          const isAct = State.homeShiftFilter === s.key;
+          pills.push(`<button type="button" class="home-shift-pill ${isAct ? "active" : ""}" data-hshift="${s.key}">${Core.escapeHtml(s.pillLabel || `${s.name} (${s.start}–${s.end})`)}</button>`);
+        });
       }
-      shiftBuckets.shifts.forEach((s) => {
-        const isAct = shiftBuckets.shiftCount === 1 ? true : (State.homeShiftFilter === s.key);
-        pills.push(`<button type="button" class="home-shift-pill ${isAct ? "active" : ""}" data-hshift="${s.key}">${Core.escapeHtml(s.name)} (${Core.escapeHtml(s.start)}–${Core.escapeHtml(s.end)})</button>`);
-      });
       tabsEl.innerHTML = pills.join("");
       tabsEl.querySelectorAll(".home-shift-pill").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -1003,35 +1382,40 @@
     const tbody = $("homeShiftTableBody");
     if (tbody) {
       let displayRows = todayRows;
-      let activeShiftLabel = `today's ${shiftBuckets.shiftCount} shift${shiftBuckets.shiftCount > 1 ? "s" : ""}`;
+      let activeShiftLabel = shiftBuckets.mode === "rolling_3_shifts"
+        ? "the last 3 shifts"
+        : `date ${todayDmy}`;
       if (State.homeShiftFilter !== "ALL") {
         const found = shiftBuckets.shifts.find((s) => s.key === State.homeShiftFilter);
         if (found) {
           displayRows = found.rows;
-          activeShiftLabel = `${found.name} (${found.start} – ${found.end})`;
+          activeShiftLabel = found.pillLabel || `${found.name} (${found.start} – ${found.end})`;
         }
       }
 
       if (displayRows.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="11">
+        tbody.innerHTML = `<tr><td colspan="12">
           <div class="home-empty-state">
-            <div class="home-empty-state-title">No data received today</div>
-            <div style="font-size:12px;">No measurements logged for ${Core.escapeHtml(activeShiftLabel)} on ${Core.escapeHtml(todayDmy)}.</div>
+            <div class="home-empty-state-title">No data received</div>
+            <div style="font-size:12px;">No measurements logged for ${Core.escapeHtml(activeShiftLabel)}.</div>
           </div>
         </td></tr>`;
       } else {
-        tbody.innerHTML = displayRows.slice(0, 250).map((m) => {
-          const dev = parseFloat(m.reading) - parseFloat(m.drawing);
-          const devStr = isNaN(dev) ? "--" : ((dev >= 0 ? "+" : "") + dev.toFixed(4));
+        tbody.innerHTML = displayRows.map((m, idx) => {
+          const offStr = formatOffsetDisplay(m.offset !== undefined ? m.offset : m.offset_val);
           const stCls = m.status === "REJECTED" ? "badge-reject" : (m.status === "REWORK" ? "badge-rework" : "badge-accept");
-          return `<tr>
-            <td><span class="badge badge-nonop" style="background:#F1F5F9; color:var(--text-700); border-color:var(--border-light);">${Core.escapeHtml(m.shiftName)}</span></td>
-            <td class="mono">${Core.escapeHtml(m.time)}</td>
+          const rowCls = m.status === "REJECTED" ? "live-row-reject" : (m.status === "REWORK" ? "live-row-rework" : "live-row-accept");
+          const shiftTag = m.shiftCode || (shiftBuckets.isGeneral ? "GS" : `S${(m.shiftIdx !== undefined ? m.shiftIdx : 0) + 1}`);
+          const timeDisplay = m.isPrevDay && m.date ? `${m.date.slice(0, 5)} · ${m.time}` : m.time;
+          return `<tr class="${rowCls}">
+            <td class="mono" style="text-align:center; font-weight:700;">${idx + 1}</td>
+            <td><span class="badge badge-nonop" title="${Core.escapeHtml((m.isPrevDay ? "Yesterday · " : "") + (m.shiftName || shiftTag))}" style="background:#F1F5F9; color:var(--text-700); border-color:var(--border-light); min-width:34px; justify-content:center; font-weight:800;">${Core.escapeHtml(shiftTag)}</span></td>
+            <td class="mono" title="${Core.escapeHtml(m.date || "")}">${Core.escapeHtml(timeDisplay)}</td>
             <td><span class="badge badge-ag">${m.agId}</span></td>
             <td><span class="badge badge-ch">${m.chId}</span></td>
             <td class="mono" style="font-weight:800;">${m.reading}</td>
             <td class="mono">${m.drawing}</td>
-            <td class="mono">${devStr}</td>
+            <td class="mono" style="font-weight:700;">${Core.escapeHtml(offStr)}</td>
             <td><span class="badge ${stCls}">${m.status}</span></td>
             <td>${Core.escapeHtml(resolveMachineName(m.machine_id))}</td>
             <td>${Core.escapeHtml(resolveOperatorName(m.user_id))}</td>
@@ -1112,7 +1496,15 @@
     const fSt = $("liveFilterStatus") ? $("liveFilterStatus").value : "ALL";
     const q = ($("liveSearchInput") ? $("liveSearchInput").value : "").trim().toLowerCase();
 
-    const filtered = State.measurements.filter((m) => {
+    const todayIso = Core.getTodayIso();
+    const todayDmy = Core.formatIsoToDmy(todayIso);
+    const shiftBuckets = Core.getTodayShiftBuckets(State.measurements, State.shift, todayIso);
+    const baseRows = shiftBuckets.allRows;
+    const scopeLabel = shiftBuckets.mode === "rolling_3_shifts"
+      ? `Rolling 3 shifts (${shiftBuckets.shifts.map((s) => s.code).join(" · ")})`
+      : `Full date (${todayDmy})`;
+
+    const filtered = baseRows.filter((m) => {
       if (fAg !== "ALL" && m.agId !== fAg) return false;
       if (fSt !== "ALL" && m.status !== fSt) return false;
       if (q) {
@@ -1120,27 +1512,30 @@
         if (!hay.includes(q)) return false;
       }
       return true;
-    }).slice(0, 300);
+    });
+    State.liveFilteredRows = filtered;
 
-    if ($("liveFeedMeta")) $("liveFeedMeta").textContent = `Showing ${filtered.length} of ${State.measurements.length} cloud readings`;
+    if ($("liveFeedMeta")) $("liveFeedMeta").textContent = `Showing ${filtered.length} of ${baseRows.length} readings · ${scopeLabel}`;
     const tbody = $("liveTableBody");
     if (tbody) {
       if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="12" style="text-align:center; padding:24px; color:var(--text-400);">No measurements match the current filter.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="13" style="text-align:center; padding:24px; color:var(--text-400);">No measurements match the current ${Core.escapeHtml(scopeLabel.toLowerCase())} filter.</td></tr>`;
       } else {
-        tbody.innerHTML = filtered.map((m) => {
-          const dev = (parseFloat(m.reading) - parseFloat(m.drawing));
-          const devStr = isNaN(dev) ? "--" : ((dev >= 0 ? "+" : "") + dev.toFixed(4));
+        tbody.innerHTML = filtered.map((m, idx) => {
+          const offStr = formatOffsetDisplay(m.offset !== undefined ? m.offset : m.offset_val);
           const stCls = m.status === "REJECTED" ? "badge-reject" : (m.status === "REWORK" ? "badge-rework" : "badge-accept");
           const rowCls = m.status === "REJECTED" ? "live-row-reject" : (m.status === "REWORK" ? "live-row-rework" : "live-row-accept");
+          const shInfo = m.shiftCode ? { code: m.shiftCode, name: m.shiftName, window: m.shiftWindow } : Core.resolveShiftForTime(m.time, State.shift);
+          const shTitle = (m.isPrevDay ? "Yesterday · " : "") + shInfo.name + (shInfo.window ? ` (${shInfo.window})` : "");
           return `<tr class="${rowCls}">
+            <td class="mono" style="text-align:center; font-weight:700;">${idx + 1}</td>
             <td class="mono" style="text-align:center;">${Core.escapeHtml(m.date)}</td>
-            <td class="mono" style="text-align:center;">${Core.escapeHtml(m.time)}</td>
+            <td class="mono" style="text-align:center;"><div style="display:inline-flex; align-items:center; justify-content:center; gap:5px;"><span>${Core.escapeHtml(m.time)}</span><span class="badge badge-nonop" title="${Core.escapeHtml(shTitle)}" style="background:#F1F5F9; color:var(--text-700); border-color:var(--border-light); padding:1px 6px; font-size:10px; font-weight:800;">${Core.escapeHtml(shInfo.code)}</span></div></td>
             <td style="text-align:center;"><span class="badge badge-ag">${m.agId}</span></td>
             <td style="text-align:center;"><span class="badge badge-ch">${m.chId}</span></td>
             <td class="mono" style="font-weight:800; text-align:right;">${m.reading}</td>
             <td class="mono" style="text-align:right;">${m.drawing}</td>
-            <td class="mono" style="font-weight:700; text-align:right;">${devStr}</td>
+            <td class="mono" style="font-weight:700; text-align:right;">${Core.escapeHtml(offStr)}</td>
             <td style="text-align:center;"><span class="badge ${stCls}">${m.status}</span></td>
             <td style="text-align:left; font-weight:600;">${Core.escapeHtml(resolveMachineName(m.machine_id))}</td>
             <td style="text-align:left;">${Core.escapeHtml(resolveOperatorName(m.user_id))}</td>
@@ -1159,7 +1554,7 @@
       else if (m.status === "REJECTED") nReject++;
     });
     if ($("liveFooterSummary")) {
-      $("liveFooterSummary").textContent = `Showing ${filtered.length} of ${State.measurements.length} readings streamed from cloud`;
+      $("liveFooterSummary").textContent = `Showing ${filtered.length} of ${baseRows.length} readings · ${scopeLabel}`;
     }
     if ($("liveFooterAccept")) $("liveFooterAccept").textContent = `${nAccept} Accepted`;
     if ($("liveFooterRework")) $("liveFooterRework").textContent = `${nRework} Rework`;
@@ -1214,6 +1609,19 @@
     slider.style.setProperty("--slider-pct", pct.toFixed(1) + "%");
   }
 
+  function wiFirstDrawing(slice) {
+    if (!Array.isArray(slice) || slice.length === 0) return undefined;
+    const last = slice[slice.length - 1];
+    return last ? last.drawing : undefined;
+  }
+
+  function persistRunChartPanels() {
+    const clean = (State.runChartPanels || []).map((p) => ({ ag: p.ag || "", ch: p.ch || "" }));
+    if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase && window.CHERRY_PC_CLOUD.config.writeRunCharts) {
+      window.CHERRY_PC_CLOUD.config.writeRunCharts(clean);
+    }
+  }
+
   function renderRunChartView() {
     const wall = $("runChartWall");
     if (!wall) return;
@@ -1222,6 +1630,9 @@
       return;
     }
     if (Object.keys(rcPanelScrollAnims).length > 0) {
+      return;
+    }
+    if (wall.querySelector(".custom-select-wrap.is-open")) {
       return;
     }
 
@@ -1257,9 +1668,10 @@
       const chObj = (selAg && selCh && State.fleet[selAg] && State.fleet[selAg].channels) ? State.fleet[selAg].channels[selCh] : null;
       const fullHist = (chObj && Array.isArray(chObj.history)) ? chObj.history : [];
       const winInfo = getPanelVisibleSlice(fullHist, panel, WIN_SIZE);
-      const tol = (selAg && selCh) ? getToleranceFor(selAg, selCh) : null;
-      const svg = Core.renderRunChartSvg(winInfo.slice, tol, 640, 245, { showValues: true });
       const latest = fullHist.length > 0 ? fullHist[fullHist.length - 1] : null;
+      const refDrawing = latest ? latest.drawing : (wiFirstDrawing(winInfo.slice));
+      const tol = (selAg && selCh) ? getToleranceFor(selAg, selCh, refDrawing) : null;
+      const svg = Core.renderRunChartSvg(winInfo.slice, tol, 640, 245, { showValues: true });
       const allVals = fullHist.map((p) => p.val);
       const meanStr = allVals.length ? (allVals.reduce((a, b) => a + b, 0) / allVals.length).toFixed(4) : "--";
       const valColor = latest ? formatStatusColor(latest.status) : "var(--text-500)";
@@ -1268,12 +1680,12 @@
 
       return `<div class="runchart-panel" data-panel-idx="${idx}">
         <div class="runchart-panel-head">
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <div class="rc-head-selects" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <span style="font-size:11.5px; font-weight:800; color:var(--text-500);">#${idx + 1}</span>
-            <select class="form-select rc-ag-sel" data-rc-idx="${idx}" style="width:105px; height:32px;">
+            <select id="rcAgSel_${idx}" class="form-select rc-ag-sel" data-rc-idx="${idx}" style="width:105px; height:32px;">
               ${ags.length ? ags.map((a) => `<option value="${a}" ${a === selAg ? "selected" : ""}>${a}</option>`).join("") : `<option value="">No AG</option>`}
             </select>
-            <select class="form-select rc-ch-sel" data-rc-idx="${idx}" style="width:96px; height:32px;">
+            <select id="rcChSel_${idx}" class="form-select rc-ch-sel" data-rc-idx="${idx}" style="width:96px; height:32px;">
               ${chs.length ? chs.map((c) => `<option value="${c}" ${c === selCh ? "selected" : ""}>${c}</option>`).join("") : `<option value="">No CH</option>`}
             </select>
           </div>
@@ -1300,8 +1712,6 @@
       </div>`;
     }).join("");
 
-    saveJson("CHERRY_PC_RUNCHARTS", State.runChartPanels.map((p) => ({ ag: p.ag, ch: p.ch })));
-
     function updatePanelDisplayInPlace(idx, floatVal) {
       const p = State.runChartPanels[idx];
       if (!p) return;
@@ -1311,7 +1721,9 @@
       const chObj = (p.ag && p.ch && State.fleet[p.ag] && State.fleet[p.ag].channels) ? State.fleet[p.ag].channels[p.ch] : null;
       const fullHist = (chObj && Array.isArray(chObj.history)) ? chObj.history : [];
       const wi = getPanelVisibleSlice(fullHist, p, WIN_SIZE);
-      const tol = (p.ag && p.ch) ? getToleranceFor(p.ag, p.ch) : null;
+      const latest = fullHist.length > 0 ? fullHist[fullHist.length - 1] : null;
+      const refDrawing = wiFirstDrawing(wi.slice) || (latest ? latest.drawing : undefined);
+      const tol = (p.ag && p.ch) ? getToleranceFor(p.ag, p.ch, refDrawing) : null;
 
       const box = panelEl.querySelector(".runchart-svg-box");
       if (box) {
@@ -1445,6 +1857,7 @@
         const chs = getDetectedChList(sel.value);
         State.runChartPanels[i].ch = chs[0] || "";
         State.runChartPanels[i].autoFollow = true;
+        persistRunChartPanels();
         renderRunChartView();
       });
     });
@@ -1453,9 +1866,11 @@
         const i = parseInt(sel.getAttribute("data-rc-idx"), 10);
         State.runChartPanels[i].ch = sel.value;
         State.runChartPanels[i].autoFollow = true;
+        persistRunChartPanels();
         renderRunChartView();
       });
     });
+    wall.querySelectorAll(".rc-ag-sel, .rc-ch-sel").forEach((sel) => syncCustomSelect(sel));
     wall.querySelectorAll(".rc-expand-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const i = parseInt(btn.getAttribute("data-rc-idx"), 10);
@@ -1466,6 +1881,7 @@
       btn.addEventListener("click", () => {
         const i = parseInt(btn.getAttribute("data-rc-idx"), 10);
         State.runChartPanels.splice(i, 1);
+        persistRunChartPanels();
         renderRunChartView();
       });
     });
@@ -1554,10 +1970,12 @@
     if (agSel) {
       agSel.innerHTML = ags.length ? ags.map((a) => `<option value="${a}" ${a === fs.ag ? "selected" : ""}>${a}</option>`).join("") : `<option value="">No AG</option>`;
       agSel.value = fs.ag;
+      syncCustomSelect(agSel);
     }
     if (chSel) {
       chSel.innerHTML = chs.length ? chs.map((c) => `<option value="${c}" ${c === fs.ch ? "selected" : ""}>${c}</option>`).join("") : `<option value="">No CH</option>`;
       chSel.value = fs.ch;
+      syncCustomSelect(chSel);
     }
     if ($("rcFsAgBadge")) $("rcFsAgBadge").textContent = fs.ag || "--";
     if ($("rcFsChBadge")) $("rcFsChBadge").textContent = fs.ch || "--";
@@ -1565,8 +1983,9 @@
     const chObj = (fs.ag && fs.ch && State.fleet[fs.ag] && State.fleet[fs.ag].channels) ? State.fleet[fs.ag].channels[fs.ch] : null;
     const fullHist = (chObj && Array.isArray(chObj.history)) ? chObj.history : [];
     const wi = getPanelVisibleSlice(fullHist, fs, fs.winSize || 15);
-    const tol = (fs.ag && fs.ch) ? getToleranceFor(fs.ag, fs.ch) : null;
     const latest = fullHist.length > 0 ? fullHist[fullHist.length - 1] : null;
+    const refDrawing = (wi.slice && wi.slice.length > 0 ? wi.slice[wi.slice.length - 1].drawing : undefined) || (latest ? latest.drawing : undefined);
+    const tol = (fs.ag && fs.ch) ? getToleranceFor(fs.ag, fs.ch, refDrawing) : null;
 
     if ($("rcFsLatestVal")) {
       $("rcFsLatestVal").textContent = latest ? `${latest.val.toFixed(4)} mm` : "--.---- mm";
@@ -1670,11 +2089,7 @@
       if (wi.slice.length === 0) {
         stripHost.innerHTML = `<div style="padding:18px; text-align:center; color:var(--text-400); font-size:12px;">No readings available for this station yet.</div>`;
       } else {
-        const calcOff = (p) => {
-          const d = parseFloat(p.val) - parseFloat(p.drawing);
-          if (!isNaN(d)) return (d >= 0 ? "+" : "") + d.toFixed(4);
-          return p.offset || "0";
-        };
+        const calcOff = (p) => formatOffsetDisplay(p.offset);
         stripHost.innerHTML = `<table class="rc-strip-table">
           <tr class="strip-head-row">
             <th class="strip-row-lbl" style="background:var(--cherry-dark); color:#FFFFFF;">S.No</th>
@@ -1712,8 +2127,7 @@
         const reversed = fullHist.slice().reverse();
         detailBody.innerHTML = reversed.slice(0, 300).map((p) => {
           const inWin = (p.idx >= wi.start + 1 && p.idx <= wi.end);
-          const dev = parseFloat(p.val) - parseFloat(p.drawing);
-          const devStr = isNaN(dev) ? (p.offset || "--") : ((dev >= 0 ? "+" : "") + dev.toFixed(4));
+          const offStr = formatOffsetDisplay(p.offset);
           const stCls = p.status === "REJECTED" ? "badge-reject" : (p.status === "REWORK" ? "badge-rework" : "badge-accept");
           return `<tr style="${inWin ? "background:#FFF8F9;" : ""}">
             <td class="mono" style="font-weight:800;">#${p.idx}</td>
@@ -1721,7 +2135,7 @@
             <td class="mono">${Core.escapeHtml(p.time || "--")}</td>
             <td class="mono" style="font-weight:800; color:${formatStatusColor(p.status)};">${p.val.toFixed(4)}</td>
             <td class="mono">${Core.escapeHtml(p.drawing || "--")}</td>
-            <td class="mono">${Core.escapeHtml(devStr)}</td>
+            <td class="mono" style="font-weight:700;">${Core.escapeHtml(offStr)}</td>
             <td><span class="badge ${stCls}">${Core.escapeHtml(p.status || "ACCEPTED")}</span></td>
             <td>${Core.escapeHtml(resolveMachineName(p.machine_id))}</td>
             <td>${Core.escapeHtml(resolveOperatorName(p.user_id))}</td>
@@ -1739,7 +2153,9 @@
     const chObj = (fs.ag && fs.ch && State.fleet[fs.ag] && State.fleet[fs.ag].channels) ? State.fleet[fs.ag].channels[fs.ch] : null;
     const fullHist = (chObj && Array.isArray(chObj.history)) ? chObj.history : [];
     const wi = getPanelVisibleSlice(fullHist, fs, fs.winSize || 15);
-    const tol = (fs.ag && fs.ch) ? getToleranceFor(fs.ag, fs.ch) : null;
+    const latest = fullHist.length > 0 ? fullHist[fullHist.length - 1] : null;
+    const refDrawing = (wi.slice && wi.slice.length > 0 ? wi.slice[wi.slice.length - 1].drawing : undefined) || (latest ? latest.drawing : undefined);
+    const tol = (fs.ag && fs.ch) ? getToleranceFor(fs.ag, fs.ch, refDrawing) : null;
 
     if ($("rcFsSvgBox")) {
       $("rcFsSvgBox").innerHTML = Core.renderRunChartSvg(wi.slice, tol, 1180, 305, { showValues: true });
@@ -1762,11 +2178,7 @@
     // Transposed reading strip
     const stripHost = $("rcFsStripHost");
     if (stripHost && wi.slice.length > 0) {
-      const calcOff = (p) => {
-        const d = parseFloat(p.val) - parseFloat(p.drawing);
-        if (!isNaN(d)) return (d >= 0 ? "+" : "") + d.toFixed(4);
-        return p.offset || "0";
-      };
+      const calcOff = (p) => formatOffsetDisplay(p.offset);
       stripHost.innerHTML = `<table class="rc-strip-table">
         <tr class="strip-head-row">
           <th class="strip-row-lbl" style="background:var(--cherry-dark); color:#FFFFFF;">S.No</th>
@@ -1929,7 +2341,7 @@
       const sel = $(selId);
       if (!sel) return;
       sel.innerHTML = `<option value="">${emptyTxt}</option>` +
-        Object.keys(dict || {}).map((k) => `<option value="${Core.escapeHtml(labelFn(dict[k], k))}">${Core.escapeHtml(labelFn(dict[k], k))}</option>`).join("");
+        sortMasterKeys(dict, labelFn).map((k) => `<option value="${Core.escapeHtml(labelFn(dict[k], k))}">${Core.escapeHtml(labelFn(dict[k], k))}</option>`).join("");
     };
     fill("usbAssignItem", State.items, (v, k) => `${v.code || k} — ${v.name || ""}`, "-- Keep / None --");
     fill("usbAssignCustomer", State.customers, (v, k) => v.name || k, "-- Keep / None --");
@@ -1957,7 +2369,7 @@
       (State.measurements || []).forEach((m) => {
         if (m.customer && m.customer !== "--") custSet.add(m.customer);
       });
-      const custList = Array.from(custSet).sort((a, b) => a.localeCompare(b));
+      const custList = Array.from(custSet).sort(compareNatural);
       custSel.innerHTML = `<option value="ALL">All Customers</option>` + custList.map((c) => `<option value="${Core.escapeHtml(c)}">${Core.escapeHtml(c)}</option>`).join("");
       custSel.value = custList.includes(curCust) ? curCust : "ALL";
     }
@@ -1975,7 +2387,7 @@
         if (opName && opName !== "--") opSet.add(opName);
         else if (m.user_id && m.user_id !== "--") opSet.add(m.user_id);
       });
-      const opList = Array.from(opSet).sort((a, b) => a.localeCompare(b));
+      const opList = Array.from(opSet).sort(compareNatural);
       opSel.innerHTML = `<option value="ALL">All Operators</option>` + opList.map((o) => `<option value="${Core.escapeHtml(o)}">${Core.escapeHtml(o)}</option>`).join("");
       opSel.value = opList.includes(curOp) ? curOp : "ALL";
     }
@@ -1993,7 +2405,7 @@
         if (mName && mName !== "--") machSet.add(mName);
         else if (m.machine_id && m.machine_id !== "--") machSet.add(m.machine_id);
       });
-      const machList = Array.from(machSet).sort((a, b) => a.localeCompare(b));
+      const machList = Array.from(machSet).sort(compareNatural);
       machSel.innerHTML = `<option value="ALL">All Machines</option>` + machList.map((m) => `<option value="${Core.escapeHtml(m)}">${Core.escapeHtml(m)}</option>`).join("");
       machSel.value = machList.includes(curMach) ? curMach : "ALL";
     }
@@ -2009,7 +2421,7 @@
       (State.measurements || []).forEach((m) => {
         if (m.item && m.item !== "--") itemSet.add(m.item);
       });
-      const itemList = Array.from(itemSet).sort((a, b) => a.localeCompare(b));
+      const itemList = Array.from(itemSet).sort(compareNatural);
       itemSel.innerHTML = `<option value="ALL">All Items</option>` + itemList.map((it) => `<option value="${Core.escapeHtml(it)}">${Core.escapeHtml(it)}</option>`).join("");
       itemSel.value = itemList.includes(curItem) ? curItem : "ALL";
     }
@@ -2119,10 +2531,10 @@
         const numB = parseFloat(b.reading) || 0;
         return (numA - numB) * sortDir;
       }
-      if (sortField === "deviation") {
-        const devA = (parseFloat(a.reading) - parseFloat(a.drawing)) || 0;
-        const devB = (parseFloat(b.reading) - parseFloat(b.drawing)) || 0;
-        return (devA - devB) * sortDir;
+      if (sortField === "offset" || sortField === "deviation") {
+        const offA = parseFloat(a.offset) || 0;
+        const offB = parseFloat(b.offset) || 0;
+        return (offA - offB) * sortDir;
       }
       if (sortField === "status") {
         const order = { ACCEPTED: 1, REWORK: 2, REJECTED: 3 };
@@ -2150,6 +2562,13 @@
     return filtered;
   }
 
+  function updateReportSpcToggleButtons() {
+    const openLbl = $("repOpenSpcBtnLbl");
+    const openText = State.reportSpcOpen ? "Hide SPC Analysis" : "SPC Analysis";
+    if (openLbl) openLbl.textContent = openText;
+    else if ($("repOpenSpcBtn")) $("repOpenSpcBtn").textContent = openText;
+  }
+
   function updateReportSelectionUi() {
     const rows = State.reportFiltered || [];
     const visibleIds = new Set(rows.map((r) => r.id));
@@ -2166,17 +2585,20 @@
     if ($("repActiveScopeNote")) {
       $("repActiveScopeNote").textContent = selCount > 0
         ? `${selCount} of ${rows.length} row(s) shortlisted via checkbox · Scope: ${scopeAg} · ${scopeCh}`
-        : `${rows.length} shortlisted record(s) (${scopeAg} · ${scopeCh}) · Tick rows or click 📊 SPC Analysis to analyze all ${rows.length}`;
+        : `${rows.length} shortlisted record(s) (${scopeAg} · ${scopeCh}) · Tick rows or click SPC Analysis to analyze all ${rows.length}`;
     }
     if ($("repClearSelBtn")) $("repClearSelBtn").style.display = selCount > 0 ? "" : "none";
     if ($("repInlineSpcBtn")) {
       const targetN = selCount > 0 ? selCount : rows.length;
-      $("repInlineSpcBtn").textContent = State.reportSpcOpen
-        ? `📊 Refresh SPC Analysis (${targetN} pts)`
-        : `📊 Run SPC Analysis (${targetN} pts)`;
+      const inlineText = State.reportSpcOpen
+        ? `Refresh SPC Analysis (${targetN} pts)`
+        : `Run SPC Analysis (${targetN} pts)`;
+      const inlineLbl = $("repInlineSpcBtnLbl");
+      if (inlineLbl) inlineLbl.textContent = inlineText;
+      else $("repInlineSpcBtn").textContent = inlineText;
     }
     if ($("repSelectAllChk")) {
-      const maxCheckable = Math.min(rows.length, 600);
+      const maxCheckable = rows.length;
       $("repSelectAllChk").checked = (maxCheckable > 0 && selCount >= maxCheckable);
       $("repSelectAllChk").indeterminate = (selCount > 0 && selCount < maxCheckable);
     }
@@ -2186,9 +2608,7 @@
     State.reportSpcOpen = !!open;
     const pane = $("repSpcPane");
     if (pane) pane.classList.toggle("active", State.reportSpcOpen);
-    if ($("repOpenSpcBtn")) {
-      $("repOpenSpcBtn").textContent = State.reportSpcOpen ? "📊 Hide SPC Analysis" : "📊 SPC Analysis";
-    }
+    updateReportSpcToggleButtons();
     updateReportSelectionUi();
     if (State.reportSpcOpen) {
       runSpcAnalysis();
@@ -2234,9 +2654,8 @@
     if (rows.length === 0) {
       tbody.innerHTML = `<tr><td colspan="14" style="text-align:center; padding:24px; color:var(--text-400);">No records match the selected filters.</td></tr>`;
     } else {
-      tbody.innerHTML = rows.slice(0, 600).map((m, i) => {
-        const dev = parseFloat(m.reading) - parseFloat(m.drawing);
-        const devStr = isNaN(dev) ? "--" : ((dev >= 0 ? "+" : "") + dev.toFixed(4));
+      tbody.innerHTML = rows.map((m, i) => {
+        const offStr = formatOffsetDisplay(m.offset !== undefined ? m.offset : m.offset_val);
         const stUpper = String(m.status || "").toUpperCase();
         const rowCls = stUpper === "REJECTED" ? "rep-row-reject" : (stUpper === "REWORK" ? "rep-row-rework" : "rep-row-accept");
         const stCls = stUpper === "REJECTED" ? "badge-reject" : (stUpper === "REWORK" ? "badge-rework" : "badge-accept");
@@ -2250,7 +2669,7 @@
           <td><span class="badge badge-ch">${m.chId}</span></td>
           <td class="mono" style="font-weight:800;">${m.reading}</td>
           <td class="mono">${m.drawing}</td>
-          <td class="mono">${devStr}</td>
+          <td class="mono" style="font-weight:700;">${Core.escapeHtml(offStr)}</td>
           <td><span class="badge ${stCls}">${m.status}</span></td>
           <td>${Core.escapeHtml(resolveMachineName(m.machine_id))}</td>
           <td>${Core.escapeHtml(resolveOperatorName(m.user_id))}</td>
@@ -2274,9 +2693,7 @@
 
     updateReportSelectionUi();
     if ($("repSpcPane")) $("repSpcPane").classList.toggle("active", State.reportSpcOpen);
-    if ($("repOpenSpcBtn")) {
-      $("repOpenSpcBtn").textContent = State.reportSpcOpen ? "📊 Hide SPC Analysis" : "📊 SPC Analysis";
-    }
+    updateReportSpcToggleButtons();
     if (State.reportSpcOpen) {
       runSpcAnalysis();
     }
@@ -2284,14 +2701,41 @@
 
   function exportRowsToCsv(rows, filename) {
     if (!rows || rows.length === 0) { showToast("No rows to export.", "err"); return; }
-    const header = ["Date", "Time", "Air Gauge", "Channel", "Reading (mm)", "Drawing (mm)", "Deviation (mm)", "Status", "Machine", "Operator", "Item", "Customer", "Component ID"];
+    const header = ["Date", "Time", "Air Gauge", "Channel", "Reading (mm)", "Drawing (mm)", "Offset", "Status", "Machine", "Operator", "Item", "Customer", "Component ID"];
     const lines = [header.map((h) => `"${h}"`).join(",")];
+    // Preserve exact 4-decimal strings, leading zeros, and +/- signs when opened in Excel
+    const excelExact = (val) => {
+      const s = String(val === undefined || val === null ? "" : val).trim();
+      if (!s) return "";
+      return `="${s.replace(/"/g, '""')}"`;
+    };
+    const fmtMm = (val) => {
+      const n = parseFloat(val);
+      return (!isNaN(n) && isFinite(n)) ? n.toFixed(4) : String(val || "");
+    };
     rows.forEach((m) => {
-      const dev = (parseFloat(m.reading) - parseFloat(m.drawing));
-      const vals = [m.date, m.time, m.agId, m.chId, m.reading, m.drawing, isNaN(dev) ? "" : dev.toFixed(4), m.status, resolveMachineName(m.machine_id), resolveOperatorName(m.user_id), m.item || "", m.customer || "", m.component_id || ""];
+      const offStr = formatOffsetDisplay(m.offset !== undefined ? m.offset : m.offset_val);
+      const rdStr = fmtMm(m.reading);
+      const drStr = fmtMm(m.drawing);
+      const compStr = m.component_id || "";
+      const vals = [
+        m.date,
+        m.time,
+        m.agId,
+        m.chId,
+        excelExact(rdStr),
+        excelExact(drStr),
+        excelExact(offStr),
+        m.status,
+        resolveMachineName(m.machine_id),
+        resolveOperatorName(m.user_id),
+        m.item || "",
+        m.customer || "",
+        compStr ? excelExact(compStr) : ""
+      ];
       lines.push(vals.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","));
     });
-    const blob = new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = filename;
@@ -2299,59 +2743,171 @@
     showToast(`Exported ${rows.length} rows to ${filename}`, "ok");
   }
 
+  function getReportFilterMeta(rows) {
+    const fFrom = ($("repFromDate") && $("repFromDate").value) ? Core.formatIsoToDmy($("repFromDate").value) : "Earliest";
+    const fTo = ($("repToDate") && $("repToDate").value) ? Core.formatIsoToDmy($("repToDate").value) : "Latest";
+    const tFrom = ($("repFromTimeVal") && $("repFromTimeVal").value) || "00:00:00";
+    const tTo = ($("repToTimeVal") && $("repToTimeVal").value) || "23:59:59";
+    const selAg = ($("repFilterAg") && $("repFilterAg").value) || "ALL";
+    const selCh = ($("repFilterCh") && $("repFilterCh").value) || "ALL";
+    const selStatus = ($("repFilterStatus") && $("repFilterStatus").value) || "ALL";
+    const selCust = ($("repFilterCustomer") && $("repFilterCustomer").value) || "ALL";
+    const selOp = ($("repFilterOperator") && $("repFilterOperator").value) || "ALL";
+    const selMach = ($("repFilterMachine") && $("repFilterMachine").value) || "ALL";
+    const selItem = ($("repFilterItem") && $("repFilterItem").value) || "ALL";
+
+    const list = Array.isArray(rows) ? rows : [];
+    const uniq = (arr) => Array.from(new Set(arr.filter((v) => v && v !== "--")));
+    const machList = uniq(list.map((r) => resolveMachineName(r.machine_id)));
+    const opList = uniq(list.map((r) => resolveOperatorName(r.user_id)));
+    const itemList = uniq(list.map((r) => r.item));
+    const custList = uniq(list.map((r) => r.customer));
+
+    return {
+      dateRange: `${fFrom} → ${fTo}`,
+      timeRange: `${tFrom} → ${tTo}`,
+      station: `${selAg === "ALL" ? "All Gauges" : selAg} · ${selCh === "ALL" ? "All Channels" : selCh}`,
+      status: selStatus === "ALL" ? "All Statuses" : selStatus,
+      customer: selCust !== "ALL" ? selCust : (custList.length === 1 ? custList[0] : (custList.length > 1 ? `Multiple (${custList.length})` : "All")),
+      operator: selOp !== "ALL" ? selOp : (opList.length === 1 ? opList[0] : (opList.length > 1 ? `Multiple (${opList.length})` : "All")),
+      machine: selMach !== "ALL" ? selMach : (machList.length === 1 ? machList[0] : (machList.length > 1 ? `Multiple (${machList.length})` : "All")),
+      item: selItem !== "ALL" ? selItem : (itemList.length === 1 ? itemList[0] : (itemList.length > 1 ? `Multiple (${itemList.length})` : "All")),
+      isSelection: !!(State.reportSelectedIds && State.reportSelectedIds.size > 0)
+    };
+  }
+
+  function buildPdfSignOffHtml(footerLeft) {
+    return `
+      <div class="pc-pdf-sign-off">
+        <div class="pc-pdf-sign-box">
+          <div class="pc-pdf-sign-title">Inspected By (Operator)</div>
+          <div class="pc-pdf-sign-line">Signature &amp; ID / Date</div>
+        </div>
+        <div class="pc-pdf-sign-box">
+          <div class="pc-pdf-sign-title">Verified By (QA Metrologist)</div>
+          <div class="pc-pdf-sign-line">Signature &amp; Quality Stamp</div>
+        </div>
+        <div class="pc-pdf-sign-box">
+          <div class="pc-pdf-sign-title">Approved By (Plant Supervisor)</div>
+          <div class="pc-pdf-sign-line">Authorization Signature</div>
+        </div>
+      </div>
+      <div class="pc-pdf-footer">
+        <span>${Core.escapeHtml(footerLeft || "Cherry SPC Metrology Audit Engine · ISO 9001 / IATF 16949 Quality Record")}</span>
+        <span>Cherry Precision Products</span>
+      </div>`;
+  }
+
   function printProductionReportPdf() {
-    const rows = State.reportFiltered || [];
+    const rows = getShortlistedSpcRows();
+    if (!rows || rows.length === 0) { showToast("No records match the selected filters to export.", "err"); return; }
     const org = (State.auth.organization && State.auth.organization.name) || "Cherry Precision Products";
+    const total = rows.length;
     const acc = rows.filter((r) => r.status === "ACCEPTED").length;
     const rew = rows.filter((r) => r.status === "REWORK").length;
     const rej = rows.filter((r) => r.status === "REJECTED").length;
+    const pct = (n) => ((n / Math.max(1, total)) * 100).toFixed(1) + "%";
+    const meta = getReportFilterMeta(rows);
+    const refId = `CSPC-REP-${Date.now().toString(36).toUpperCase()}`;
+
+    // Include quick SPC summary strip when >= 2 readings
+    const nums = rows.slice().reverse().map((r) => parseFloat(r.reading)).filter((v) => !isNaN(v));
+    let spcStripHtml = "";
+    if (nums.length >= 2) {
+      const uniqueSt = Array.from(new Set(rows.map((r) => `${r.agId}|${r.chId}`)));
+      const refDraw = rows[0] ? rows[0].drawing : undefined;
+      const tol = uniqueSt.length === 1 ? getToleranceFor(uniqueSt[0].split("|")[0], uniqueSt[0].split("|")[1], refDraw) : null;
+      const quickSpc = Core.computeSpcStats(nums, tol, 5);
+      if (quickSpc.valid) {
+        const f2 = (v) => (v !== null && v !== undefined && isFinite(v)) ? Number(v).toFixed(2) : "--";
+        const f4 = (v) => (v !== null && v !== undefined && isFinite(v)) ? Number(v).toFixed(4) : "--";
+        spcStripHtml = `
+          <div class="pc-pdf-math-strip">
+            <div class="pc-pdf-math-cell"><span>Grand Mean (X̄)</span><b>${f4(quickSpc.mean)} mm</b></div>
+            <div class="pc-pdf-math-cell"><span>Min / Max</span><b>${f4(quickSpc.min)} – ${f4(quickSpc.max)}</b></div>
+            <div class="pc-pdf-math-cell"><span>Total Range</span><b>${f4(quickSpc.totalRange)} mm</b></div>
+            <div class="pc-pdf-math-cell"><span>Cp / Cpk</span><b>${f2(quickSpc.cp)} / ${f2(quickSpc.cpk)}</b></div>
+            <div class="pc-pdf-math-cell"><span>Pp / Ppk</span><b>${f2(quickSpc.pp)} / ${f2(quickSpc.ppk)}</b></div>
+            <div class="pc-pdf-math-cell"><span>Capability</span><b>${Core.escapeHtml(quickSpc.rating)}</b></div>
+          </div>`;
+      }
+    }
+
     const area = $("printableReportArea");
     area.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #E11D48; padding-bottom:10px; margin-bottom:14px;">
-        <img src="assets/cherry_full_logo.png" style="height:42px;" />
-        <div style="text-align:right;">
-          <h2 style="margin:0; font-size:18px;">PRODUCTION INSPECTION REPORT</h2>
-          <div style="font-size:11px; color:#475569;">${Core.escapeHtml(org)} · Generated ${new Date().toLocaleString()}</div>
+      <div class="pc-pdf-header">
+        <div class="pc-pdf-title-block">
+          <img src="assets/cherry_full_logo.png" style="height:42px; display:block;" />
+          <h1>CHERRY SPC QUALITY INSPECTION REPORT</h1>
+          <p>Statistical Process Control · Multi-Channel Air Gauge Production Audit</p>
+        </div>
+        <div class="pc-pdf-meta-box">
+          <div>Organization: <b>${Core.escapeHtml(org)}</b></div>
+          <div>Generated: <b>${new Date().toLocaleString()}</b></div>
+          <div>Ref ID: <b>${refId}</b> · Standard: <b>ISO 9001 / IATF 16949</b></div>
         </div>
       </div>
-      <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:14px; font-size:12px;">
-        <div style="border:1px solid #CBD5E1; padding:8px; border-radius:8px;"><b>Total:</b> ${rows.length}</div>
-        <div style="border:1px solid #A7F3D0; padding:8px; border-radius:8px; color:#059669;"><b>Accepted:</b> ${acc}</div>
-        <div style="border:1px solid #FDE68A; padding:8px; border-radius:8px; color:#D97706;"><b>Rework:</b> ${rew}</div>
-        <div style="border:1px solid #FECDD3; padding:8px; border-radius:8px; color:#E11D48;"><b>Rejected:</b> ${rej}</div>
+
+      <div class="pc-pdf-filter-strip">
+        <div>Dates: <b>${Core.escapeHtml(meta.dateRange)}</b></div>
+        <div>Time: <b>${Core.escapeHtml(meta.timeRange)}</b></div>
+        <div>Station: <b>${Core.escapeHtml(meta.station)}</b></div>
+        <div>Status: <b>${Core.escapeHtml(meta.status)}</b></div>
+        <div>Item: <b>${Core.escapeHtml(meta.item)}</b></div>
+        <div>Machine: <b>${Core.escapeHtml(meta.machine)}</b></div>
+        <div>Operator: <b>${Core.escapeHtml(meta.operator)}</b></div>
+        <div>Customer: <b>${Core.escapeHtml(meta.customer)}</b></div>
+        <div>Samples: <b>${total}${meta.isSelection ? " (Tick Selected)" : ""}</b></div>
       </div>
-      <table style="width:100%; border-collapse:collapse; font-size:10.5px;">
-        <thead><tr style="background:#F1F5F9;">
-          <th style="border:1px solid #CBD5E1; padding:5px;">#</th>
-          <th style="border:1px solid #CBD5E1; padding:5px;">Date</th>
-          <th style="border:1px solid #CBD5E1; padding:5px;">Time</th>
-          <th style="border:1px solid #CBD5E1; padding:5px;">AG / CH</th>
-          <th style="border:1px solid #CBD5E1; padding:5px;">Reading</th>
-          <th style="border:1px solid #CBD5E1; padding:5px;">Drawing</th>
-          <th style="border:1px solid #CBD5E1; padding:5px;">Status</th>
-          <th style="border:1px solid #CBD5E1; padding:5px;">Machine</th>
-          <th style="border:1px solid #CBD5E1; padding:5px;">Operator</th>
+
+      <div class="pc-pdf-tol-grid">
+        <div class="pc-pdf-tol-box is-nom"><span class="pc-pdf-tol-lbl">Total Samples</span><span class="pc-pdf-tol-val">${total}</span></div>
+        <div class="pc-pdf-tol-box is-span" style="background:#F0FDF4 !important;"><span class="pc-pdf-tol-lbl" style="color:#059669;">Accepted</span><span class="pc-pdf-tol-val" style="color:#059669;">${acc} (${pct(acc)})</span></div>
+        <div class="pc-pdf-tol-box" style="border-left:3.5px solid #D97706; background:#FFFBEB !important;"><span class="pc-pdf-tol-lbl" style="color:#D97706;">Rework</span><span class="pc-pdf-tol-val" style="color:#D97706;">${rew} (${pct(rew)})</span></div>
+        <div class="pc-pdf-tol-box is-ltl" style="background:#FEF2F2 !important;"><span class="pc-pdf-tol-lbl" style="color:#DC2626;">Rejected</span><span class="pc-pdf-tol-val" style="color:#DC2626;">${rej} (${pct(rej)})</span></div>
+      </div>
+
+      ${spcStripHtml}
+
+      <table class="pc-pdf-matrix-table" style="font-size:7.6pt; text-align:left;">
+        <thead><tr>
+          <th>#</th>
+          <th>Date</th>
+          <th>Time</th>
+          <th>AG / CH</th>
+          <th>Reading (mm)</th>
+          <th>Drawing (mm)</th>
+          <th>Offset</th>
+          <th>Status</th>
+          <th>Machine</th>
+          <th>Operator</th>
+          <th>Item</th>
+          <th>Customer</th>
         </tr></thead>
         <tbody>
-          ${rows.slice(0, 400).map((m, i) => {
+          ${rows.map((m, i) => {
+            const offStr = formatOffsetDisplay(m.offset !== undefined ? m.offset : m.offset_val);
             const stUpper = String(m.status || "").toUpperCase();
-            const bg = stUpper === "REJECTED" ? "#FEE2E2" : (stUpper === "REWORK" ? "#FFEDD5" : "#DCFCE7");
-            const clr = stUpper === "REJECTED" ? "#7F1D1D" : (stUpper === "REWORK" ? "#7C2D12" : "#14532D");
-            const bdr = stUpper === "REJECTED" ? "#FECACA" : (stUpper === "REWORK" ? "#FED7AA" : "#BBF7D0");
-            return `<tr style="background:${bg}; color:${clr};">
-              <td style="border:1px solid ${bdr}; padding:4px;">${i + 1}</td>
-              <td style="border:1px solid ${bdr}; padding:4px;">${m.date}</td>
-              <td style="border:1px solid ${bdr}; padding:4px;">${m.time}</td>
-              <td style="border:1px solid ${bdr}; padding:4px;">${m.agId} · ${m.chId}</td>
-              <td style="border:1px solid ${bdr}; padding:4px; font-weight:700;">${m.reading}</td>
-              <td style="border:1px solid ${bdr}; padding:4px;">${m.drawing}</td>
-              <td style="border:1px solid ${bdr}; padding:4px; font-weight:800;">${m.status}</td>
-              <td style="border:1px solid ${bdr}; padding:4px;">${Core.escapeHtml(resolveMachineName(m.machine_id))}</td>
-              <td style="border:1px solid ${bdr}; padding:4px;">${Core.escapeHtml(resolveOperatorName(m.user_id))}</td>
+            const pillBg = stUpper === "REJECTED" ? "#FEE2E2" : (stUpper === "REWORK" ? "#FEF3C7" : "#DCFCE7");
+            const pillClr = stUpper === "REJECTED" ? "#B91C1C" : (stUpper === "REWORK" ? "#B45309" : "#15803D");
+            return `<tr>
+              <td class="is-sno">${i + 1}</td>
+              <td>${Core.escapeHtml(m.date)}</td>
+              <td>${Core.escapeHtml(m.time)}</td>
+              <td><b>${m.agId} · ${m.chId}</b></td>
+              <td style="font-weight:800;">${m.reading}</td>
+              <td>${m.drawing}</td>
+              <td style="font-weight:700;">${Core.escapeHtml(offStr)}</td>
+              <td><span style="display:inline-block; padding:1.5px 6px; border-radius:4px; background:${pillBg} !important; color:${pillClr} !important; font-weight:800; font-size:6.8pt;">${m.status}</span></td>
+              <td>${Core.escapeHtml(resolveMachineName(m.machine_id))}</td>
+              <td>${Core.escapeHtml(resolveOperatorName(m.user_id))}</td>
+              <td>${Core.escapeHtml(m.item || "--")}</td>
+              <td>${Core.escapeHtml(m.customer || "--")}</td>
             </tr>`;
           }).join("")}
         </tbody>
-      </table>`;
+      </table>
+      ${buildPdfSignOffHtml("Cherry SPC Metrology Audit Engine · Formal Production Quality Inspection Record")}`;
     window.print();
   }
 
@@ -2615,7 +3171,8 @@
         drawing: r.drawing
       })).filter((p) => !isNaN(p.val));
 
-      const tolObj = spc.hasTol ? spc : (getToleranceFor(ag, ch) || null);
+      const refDraw = pts.length ? pts[pts.length - 1].drawing : undefined;
+      const tolObj = spc.hasTol ? spc : (getToleranceFor(ag, ch, refDraw) || null);
       const chartSvg = Core.renderRunChartSvg(pts, tolObj, 1160, 440, { showValLabels: pts.length <= 60 });
 
       bodyEl.innerHTML = `
@@ -2665,8 +3222,10 @@
     let scopeAg = selAg !== "ALL" ? selAg : (uniqueStations.length === 1 ? uniqueStations[0].split("|")[0] : "ALL");
     let scopeCh = selCh !== "ALL" ? selCh : (uniqueStations.length === 1 ? uniqueStations[0].split("|")[1] : "ALL");
 
-    // Resolve Tolerance: manual override -> station configured tolerance -> auto-derived from shortlisted readings
-    let tol = (scopeAg !== "ALL" && scopeCh !== "ALL") ? getToleranceFor(scopeAg, scopeCh) : null;
+    // Resolve Tolerance: manual override -> station+drawing configured tolerance -> auto-derived from shortlisted readings
+    const uniqueDrawings = Array.from(new Set(rows.map((r) => parseFloat(r.drawing)).filter((v) => !isNaN(v)).map((v) => v.toFixed(4))));
+    const refSpcDraw = uniqueDrawings.length === 1 ? uniqueDrawings[0] : (rows.length ? rows[rows.length - 1].drawing : undefined);
+    let tol = (scopeAg !== "ALL" && scopeCh !== "ALL") ? getToleranceFor(scopeAg, scopeCh, refSpcDraw) : null;
     let isAutoTol = false;
     let tolMeta = "Configured Station Tolerance";
     const mNom = parseFloat($("spcNomInput") ? $("spcNomInput").value : "");
@@ -2871,31 +3430,264 @@
   function printSpcAnalysisPdf() {
     const data = State.lastSpcResult;
     if (!data || !data.spc || !data.spc.valid) { showToast("Run SPC Analysis first before printing PDF.", "err"); return; }
-    const { spc, ag, ch } = data;
+    const { spc, ag, ch, rows, isAutoTol, tolMeta } = data;
     const fmt2 = (v) => (v !== null && v !== undefined && isFinite(v)) ? Number(v).toFixed(2) : "--";
     const fmt4 = (v) => (v !== null && v !== undefined && isFinite(v)) ? Number(v).toFixed(4) : "--";
+    const fmt5 = (v) => (v !== null && v !== undefined && isFinite(v)) ? Number(v).toFixed(5) : "--";
     const org = (State.auth.organization && State.auth.organization.name) || "Cherry Precision Products";
+    const meta = getReportFilterMeta(rows);
+    const refId = `CSPC-SPC-${Date.now().toString(36).toUpperCase()}`;
+
+    const acc = (rows || []).filter((r) => r.status === "ACCEPTED").length;
+    const rew = (rows || []).filter((r) => r.status === "REWORK").length;
+    const rej = (rows || []).filter((r) => r.status === "REJECTED").length;
+    const totalN = Math.max(1, spc.count || (rows ? rows.length : 1));
+    const oosPct = ((spc.outOfSpec / totalN) * 100).toFixed(2);
+
+    // Estimated long-term PPM using normal CDF when tolerance & std dev are valid
+    let estPpmText = "--";
+    if (spc.hasTol && spc.sigmaOverall > 1e-9) {
+      const pLow = normalCdfApprox((spc.lsl - spc.mean) / spc.sigmaOverall);
+      const pHigh = 1 - normalCdfApprox((spc.usl - spc.mean) / spc.sigmaOverall);
+      const estPpm = Math.max(0, Math.round((pLow + pHigh) * 1000000));
+      estPpmText = `${estPpm.toLocaleString()} PPM`;
+    }
+
+    const procWidth = 6 * spc.sigmaWithin;
+    const specWidth = spc.hasTol ? (spc.usl - spc.lsl) : null;
+    const designCenter = spc.hasTol ? ((spc.usl + spc.lsl) / 2) : null;
+    const shiftFromD = designCenter !== null ? Math.abs(spc.mean - designCenter) : null;
+    const numClasses = spc.bins ? spc.bins.length : 0;
+    const classInterval = numClasses > 0 ? (spc.bins[0].end - spc.bins[0].start) : null;
+
+    // Capability verdict narrative
+    let bannerDesc = `Out of Spec: ${spc.outOfSpec} / ${spc.count} (${oosPct}%) · Cp = ${fmt2(spc.cp)} · Pp = ${fmt2(spc.pp)} · Ppk = ${fmt2(spc.ppk)}`;
+    if (spc.cpk !== null && isFinite(spc.cpk)) {
+      if (spc.cpk >= 1.67) bannerDesc = `Process meets Six Sigma capability benchmark (Cpk ≥ 1.67) · ` + bannerDesc;
+      else if (spc.cpk >= 1.33) bannerDesc = `Process is statistically capable and centered within tolerances (Cpk ≥ 1.33) · ` + bannerDesc;
+      else if (spc.cpk >= 1.00) bannerDesc = `Process marginally capable — close monitoring & centering adjustment advised (1.00 ≤ Cpk < 1.33) · ` + bannerDesc;
+      else bannerDesc = `Process variation or off-centering exceeds specification limits (Cpk < 1.00) — immediate corrective action required · ` + bannerDesc;
+    }
+
+    // Re-render full-width crisp vector SVGs so labels never squeeze in portrait A4 print
+    const runPts = (rows || []).map((r, i) => ({
+      idx: i + 1,
+      val: parseFloat(r.reading),
+      status: r.status,
+      date: r.date,
+      time: r.time,
+      reading: r.reading,
+      drawing: r.drawing
+    })).filter((p) => !isNaN(p.val));
+    const svgRun = Core.renderRunChartSvg(runPts, spc.hasTol ? spc : null, 860, 220, { showValues: runPts.length <= 16 });
+    const svgXbar = Core.renderControlChartSvg(spc.subgroups.map((s) => s.xbar), spc.xbarUcl, spc.xDoubleBar, spc.xbarLcl, "X-Bar Chart", 860, 220);
+    const svgR = Core.renderControlChartSvg(spc.subgroups.map((s) => s.range), spc.rUcl, spc.rBar, spc.rLcl, "R Chart", 860, 220);
+    const svgHist = Core.renderHistogramSvg(spc, 860, 230);
+
+    // Subgroup Matrix Tables (chunked into clean groups of 10 columns per block)
+    const subgroupChunksHtml = (() => {
+      if (!spc.subgroups || spc.subgroups.length === 0) return "";
+      const chunks = [];
+      for (let startIdx = 0; startIdx < spc.subgroups.length; startIdx += 10) {
+        const chunk = spc.subgroups.slice(startIdx, startIdx + 10);
+        const hdr = chunk.map((s) => `<th>C${s.index}</th>`).join("");
+        let rowsHtml = "";
+        for (let r = 0; r < spc.subgroupSize; r++) {
+          const cells = chunk.map((sg) => {
+            const v = (sg.values && sg.values[r] !== undefined) ? sg.values[r] : null;
+            const isOos = (v !== null && spc.hasTol && (v < spc.lsl || v > spc.usl));
+            return `<td class="${isOos ? "is-oos" : ""}">${v !== null ? v.toFixed(4) : ""}</td>`;
+          }).join("");
+          rowsHtml += `<tr><td class="is-sno">${r + 1}</td>${cells}</tr>`;
+        }
+        const xbarCells = chunk.map((sg) => `<td>${sg.xbar.toFixed(4)}</td>`).join("");
+        const rCells = chunk.map((sg) => `<td>${sg.range.toFixed(4)}</td>`).join("");
+        chunks.push(`
+          <table class="pc-pdf-matrix-table">
+            <thead><tr><th>S.No</th>${hdr}</tr></thead>
+            <tbody>
+              ${rowsHtml}
+              <tr class="is-stat"><td class="is-sno">X̄ Mean</td>${xbarCells}</tr>
+              <tr class="is-stat"><td class="is-sno">R Range</td>${rCells}</tr>
+            </tbody>
+          </table>`);
+      }
+      return chunks.join("");
+    })();
+
+    // Frequency Distribution Rows (with Cumulative %)
+    let cumPct = 0;
+    const freqRowsHtml = (spc.bins || []).map((b, idx) => {
+      cumPct = Math.min(100, cumPct + b.pct);
+      return `<tr>
+        <td class="is-sno">${idx + 1}</td>
+        <td>${b.start.toFixed(4)} – ${b.end.toFixed(4)}</td>
+        <td>${b.mid.toFixed(4)}</td>
+        <td><b>${b.count}</b></td>
+        <td>${b.pct.toFixed(1)}%</td>
+        <td>${cumPct.toFixed(1)}%</td>
+      </tr>`;
+    }).join("");
+
+    const tolSuffix = isAutoTol ? " (Auto)" : "";
+    const bannerToneCls = spc.ratingTone === "emerald" ? "tone-emerald" : (spc.ratingTone === "cherry" ? "tone-cherry" : "tone-amber");
 
     $("printableReportArea").innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #E11D48; padding-bottom:10px; margin-bottom:12px;">
-        <img src="assets/cherry_full_logo.png" style="height:40px;" />
-        <div style="text-align:right;">
-          <h2 style="margin:0; font-size:17px;">CHERRY SPC PROCESS CAPABILITY &amp; MATH REPORT</h2>
-          <div style="font-size:11px; color:#475569;">${Core.escapeHtml(org)} · ${ag} · ${ch} · n=${spc.count} · ${new Date().toLocaleString()}</div>
+      <div class="pc-pdf-header">
+        <div class="pc-pdf-title-block">
+          <img src="assets/cherry_full_logo.png" style="height:42px; display:block;" />
+          <h1>CHERRY SPC ANALYSIS &amp; PROCESS CAPABILITY REPORT</h1>
+          <p>Statistical Process Control · Cp / Cpk / Pp / Ppk · Control Charts &amp; Distribution Audit</p>
+        </div>
+        <div class="pc-pdf-meta-box">
+          <div>Organization: <b>${Core.escapeHtml(org)}</b></div>
+          <div>Generated: <b>${new Date().toLocaleString()}</b></div>
+          <div>Ref ID: <b>${refId}</b> · Standard: <b>ISO 9001 / IATF 16949 SPC Audit</b></div>
         </div>
       </div>
-      <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:12px; font-size:11.5px;">
-        <div style="border:1px solid #FECDD3; padding:8px; border-radius:8px;"><b>Cp / Cpk:</b> ${fmt2(spc.cp)} / <b>${fmt2(spc.cpk)}</b></div>
-        <div style="border:1px solid #FDE68A; padding:8px; border-radius:8px;"><b>Pp / Ppk:</b> ${fmt2(spc.pp)} / <b>${fmt2(spc.ppk)}</b></div>
-        <div style="border:1px solid #CBD5E1; padding:8px; border-radius:8px;"><b>X̄ / σ(W) / s:</b> ${fmt4(spc.mean)} / ${fmt4(spc.sigmaWithin)} / ${fmt4(spc.sigmaOverall)}</div>
-        <div style="border:1px solid #CBD5E1; padding:8px; border-radius:8px;"><b>Rating:</b> ${Core.escapeHtml(spc.rating)}</div>
+
+      <div class="pc-pdf-filter-strip">
+        <div>Dates: <b>${Core.escapeHtml(meta.dateRange)}</b></div>
+        <div>Time: <b>${Core.escapeHtml(meta.timeRange)}</b></div>
+        <div>Station: <b>${Core.escapeHtml(ag)} (${Core.escapeHtml(ch)})</b></div>
+        <div>Item: <b>${Core.escapeHtml(meta.item)}</b></div>
+        <div>Machine: <b>${Core.escapeHtml(meta.machine)}</b></div>
+        <div>Operator: <b>${Core.escapeHtml(meta.operator)}</b></div>
+        <div>Customer: <b>${Core.escapeHtml(meta.customer)}</b></div>
+        <div>Dataset: <b>n=${spc.count} (${spc.numSubgroups} × ${spc.subgroupSize}, d2=${spc.d2}, A2=${spc.A2}, D3=${spc.D3}, D4=${spc.D4})</b></div>
+        <div>Tolerance Source: <b>${Core.escapeHtml(tolMeta || "Configured")}${tolSuffix}</b></div>
       </div>
-      <div style="border:1px solid #CBD5E1; border-radius:8px; padding:6px; margin-top:10px;"><div style="font-size:11px; font-weight:800; margin-bottom:4px;">Overall Shortlisted Readings Trend</div>${$("spcOverallChartHost") ? $("spcOverallChartHost").innerHTML : ""}</div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
-        <div style="border:1px solid #CBD5E1; border-radius:8px; padding:6px;"><div style="font-size:11px; font-weight:800; margin-bottom:4px;">X-Bar Chart</div>${$("spcXbarChartHost").innerHTML}</div>
-        <div style="border:1px solid #CBD5E1; border-radius:8px; padding:6px;"><div style="font-size:11px; font-weight:800; margin-bottom:4px;">R Chart</div>${$("spcRChartHost").innerHTML}</div>
+
+      <div class="pc-pdf-banner ${bannerToneCls}">
+        <div>
+          <div class="pc-pdf-banner-head">RESULT: ${Core.escapeHtml(spc.rating)}</div>
+          <div class="pc-pdf-banner-desc">${Core.escapeHtml(bannerDesc)}</div>
+        </div>
+        <div class="pc-pdf-cpk-pill">Cpk = ${fmt2(spc.cpk)}</div>
       </div>
-      <div style="border:1px solid #CBD5E1; border-radius:8px; padding:6px;"><div style="font-size:11px; font-weight:800; margin-bottom:4px;">Capability Histogram &amp; Normal Curve</div>${$("spcHistChartHost").innerHTML}</div>`;
+
+      <div class="pc-pdf-tol-grid">
+        <div class="pc-pdf-tol-box is-ltl">
+          <span class="pc-pdf-tol-lbl">Low Spec Limit (LSL / LTL)</span>
+          <span class="pc-pdf-tol-val">${spc.hasTol ? fmt4(spc.lsl) + " mm" : "Not Set"}${tolSuffix}</span>
+        </div>
+        <div class="pc-pdf-tol-box is-utl">
+          <span class="pc-pdf-tol-lbl">High Spec Limit (USL / UTL)</span>
+          <span class="pc-pdf-tol-val">${spc.hasTol ? fmt4(spc.usl) + " mm" : "Not Set"}${tolSuffix}</span>
+        </div>
+        <div class="pc-pdf-tol-box is-nom">
+          <span class="pc-pdf-tol-lbl">Drawing Nominal</span>
+          <span class="pc-pdf-tol-val">${spc.hasTol ? fmt4(spc.nominal) + " mm" : "--"}</span>
+        </div>
+        <div class="pc-pdf-tol-box is-span">
+          <span class="pc-pdf-tol-lbl">Tolerance Span (Δ = USL − LSL)</span>
+          <span class="pc-pdf-tol-val">${spc.hasTol ? fmt4(spc.span) + " mm" : "--"}</span>
+        </div>
+      </div>
+
+      <div class="pc-pdf-kpis-grid">
+        <div class="pc-pdf-kpi-card is-cap">
+          <div class="pc-pdf-kpi-head"><span>Process Capability</span><span>Within-Batch</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Cpk (Capability Index)</span><span class="pc-pdf-kpi-val" style="color:#BE123C;">${fmt2(spc.cpk)}</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Cp (Potential Capability)</span><span class="pc-pdf-kpi-val">${fmt2(spc.cp)}</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Cpk Lower (Cpkl)</span><span class="pc-pdf-kpi-val">${fmt2(spc.cpkl)}</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Cpk Upper (Cpku)</span><span class="pc-pdf-kpi-val">${fmt2(spc.cpku)}</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Within Sigma σ(w) = R̄/d₂</span><span class="pc-pdf-kpi-val">${fmt5(spc.sigmaWithin)}</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Process Width (P = 6σ)</span><span class="pc-pdf-kpi-val">${fmt4(procWidth)} mm</span></div>
+        </div>
+        <div class="pc-pdf-kpi-card is-perf">
+          <div class="pc-pdf-kpi-head"><span>Process Performance</span><span>Long-Term</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Ppk (Performance Index)</span><span class="pc-pdf-kpi-val" style="color:#B45309;">${fmt2(spc.ppk)}</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Pp (Potential Performance)</span><span class="pc-pdf-kpi-val">${fmt2(spc.pp)}</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Ppk Lower (Ppkl)</span><span class="pc-pdf-kpi-val">${fmt2(spc.ppkl)}</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Ppk Upper (Ppku)</span><span class="pc-pdf-kpi-val">${fmt2(spc.ppku)}</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Overall Std Dev (s)</span><span class="pc-pdf-kpi-val">${fmt5(spc.sigmaOverall)}</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Actual Out-of-Spec / Est. PPM</span><span class="pc-pdf-kpi-val">${spc.outOfSpec} (${oosPct}%) · ${estPpmText}</span></div>
+        </div>
+        <div class="pc-pdf-kpi-card is-lim">
+          <div class="pc-pdf-kpi-head"><span>SPC Control Limits</span><span>n=${spc.subgroupSize} · ${spc.numSubgroups} Subgrps</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Grand Mean (X̄̄)</span><span class="pc-pdf-kpi-val">${fmt4(spc.xDoubleBar)} mm</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">UCL (X̄) / LCL (X̄)</span><span class="pc-pdf-kpi-val">${fmt4(spc.xbarUcl)} / ${fmt4(spc.xbarLcl)}</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Range Mean (R̄)</span><span class="pc-pdf-kpi-val">${fmt4(spc.rBar)} mm</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">UCL (R) / LCL (R)</span><span class="pc-pdf-kpi-val">${fmt4(spc.rUcl)} / ${fmt4(spc.rLcl)}</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Min – Max (Spread R)</span><span class="pc-pdf-kpi-val">${fmt4(spc.min)} – ${fmt4(spc.max)} (${fmt4(spc.totalRange)})</span></div>
+          <div class="pc-pdf-kpi-row"><span class="pc-pdf-kpi-lbl">Design Center (D) / Shift |X̄−D|</span><span class="pc-pdf-kpi-val">${fmt4(designCenter)} / ${fmt4(shiftFromD)}</span></div>
+        </div>
+      </div>
+
+      <div class="pc-pdf-math-strip">
+        <div class="pc-pdf-math-cell"><span>Spec Width (S)</span><b>${fmt4(specWidth)} mm</b></div>
+        <div class="pc-pdf-math-cell"><span>Process Width (6σ)</span><b>${fmt4(procWidth)} mm</b></div>
+        <div class="pc-pdf-math-cell"><span>Histogram Classes (k)</span><b>${numClasses} (w=${fmt4(classInterval)})</b></div>
+        <div class="pc-pdf-math-cell"><span>Accepted Yield</span><b style="color:#059669;">${acc} (${((acc / totalN) * 100).toFixed(1)}%)</b></div>
+        <div class="pc-pdf-math-cell"><span>Rework Count</span><b style="color:#D97706;">${rew}</b></div>
+        <div class="pc-pdf-math-cell"><span>Reject Count</span><b style="color:#DC2626;">${rej}</b></div>
+      </div>
+
+      <div class="pc-pdf-section-title pc-pdf-page-break">Statistical Process Control &amp; Distribution Charts</div>
+
+      <div class="pc-pdf-chart-card">
+        <div class="pc-pdf-chart-head">
+          <div class="pc-pdf-chart-title">1. X-Bar (Mean) Control Chart (S1–S${spc.numSubgroups})</div>
+          <div class="pc-pdf-chart-legend">
+            <span style="color:#E11D48;">UCL: ${fmt4(spc.xbarUcl)}</span>
+            <span style="color:#059669;">CL (X̄̄): ${fmt4(spc.xDoubleBar)}</span>
+            <span style="color:#E11D48;">LCL: ${fmt4(spc.xbarLcl)}</span>
+          </div>
+        </div>
+        <div class="pc-pdf-svg-wrap">${svgXbar}</div>
+      </div>
+
+      <div class="pc-pdf-chart-card">
+        <div class="pc-pdf-chart-head">
+          <div class="pc-pdf-chart-title">2. R (Range) Control Chart (S1–S${spc.numSubgroups})</div>
+          <div class="pc-pdf-chart-legend">
+            <span style="color:#E11D48;">UCL (R): ${fmt4(spc.rUcl)}</span>
+            <span style="color:#059669;">R̄: ${fmt4(spc.rBar)}</span>
+            <span style="color:#E11D48;">LCL (R): ${fmt4(spc.rLcl)}</span>
+          </div>
+        </div>
+        <div class="pc-pdf-svg-wrap">${svgR}</div>
+      </div>
+
+      <div class="pc-pdf-chart-card">
+        <div class="pc-pdf-chart-head">
+          <div class="pc-pdf-chart-title">3. Capability Histogram &amp; Normal Distribution Bell Curve</div>
+          <div class="pc-pdf-chart-legend">
+            <span style="color:#D97706;">LSL: ${spc.hasTol ? fmt4(spc.lsl) : "--"}</span>
+            <span style="color:#059669;">NOM: ${spc.hasTol ? fmt4(spc.nominal) : "--"}</span>
+            <span style="color:#E11D48;">USL: ${spc.hasTol ? fmt4(spc.usl) : "--"}</span>
+            <span style="color:#0F172A;">Gaussian Fit (μ=${fmt4(spc.mean)}, s=${fmt5(spc.sigmaOverall)})</span>
+          </div>
+        </div>
+        <div class="pc-pdf-svg-wrap">${svgHist}</div>
+      </div>
+
+      <div class="pc-pdf-chart-card">
+        <div class="pc-pdf-chart-head">
+          <div class="pc-pdf-chart-title">4. Overall Shortlisted Readings Run Chart (${runPts.length} Points in Sequence)</div>
+          <div class="pc-pdf-chart-legend">
+            <span style="color:#059669;">● Accepted (${acc})</span>
+            <span style="color:#D97706;">● Rework (${rew})</span>
+            <span style="color:#DC2626;">● Rejected (${rej})</span>
+            <span>LSL: ${spc.hasTol ? fmt4(spc.lsl) : "--"} · Nom: ${spc.hasTol ? fmt4(spc.nominal) : "--"} · USL: ${spc.hasTol ? fmt4(spc.usl) : "--"}</span>
+          </div>
+        </div>
+        <div class="pc-pdf-svg-wrap">${svgRun}</div>
+      </div>
+
+      <div class="pc-pdf-section-title pc-pdf-page-break">Data Collection Sheet (${spc.numSubgroups} Subgroups × n=${spc.subgroupSize} · Red Highlights = Out of Spec)</div>
+      ${subgroupChunksHtml || `<div style="font-size:8pt; color:#64748B; margin-bottom:8px;">No complete subgroups formed.</div>`}
+
+      <div class="pc-pdf-section-title">Frequency Distribution &amp; Histogram Class Intervals</div>
+      <table class="pc-pdf-matrix-table">
+        <thead>
+          <tr><th>Class #</th><th>Interval Range (mm)</th><th>Midpoint</th><th>Frequency</th><th>Relative %</th><th>Cumulative %</th></tr>
+        </thead>
+        <tbody>${freqRowsHtml}</tbody>
+      </table>
+
+      ${buildPdfSignOffHtml("Cherry SPC Metrology Audit Engine · Statistical Process Control & Process Capability Report")}`;
     window.print();
   }
 
@@ -3194,12 +3986,15 @@
   function loadComponentSetupInputs(targetKey) {
     const key = targetKey || `${$("csAgSelect").value}|${$("csChSelect").value}`;
     if (!key || !key.includes("|")) return;
-    const [ag, ch] = key.split("|");
+    const parts = key.split("|");
+    const ag = parts[0] || "";
+    const ch = parts[1] || "";
+    const keyNom = parts[2] || "";
     if (ag && $("csAgSelect")) $("csAgSelect").value = ag;
     if (ch && $("csChSelect")) $("csChSelect").value = ch;
     const t = State.tolerances[key] || {};
     const c = State.componentSetup[key] || {};
-    if ($("csNominal")) $("csNominal").value = t.nominal || c.nominal || "";
+    if ($("csNominal")) $("csNominal").value = t.nominal || c.nominal || keyNom || "";
     if ($("csUpperTol")) $("csUpperTol").value = (t.upperTol !== undefined && t.upperTol !== null) ? String(t.upperTol) : "";
     if ($("csLowerTol")) $("csLowerTol").value = (t.lowerTol !== undefined && t.lowerTol !== null) ? String(t.lowerTol) : "";
     State.csFeatureType = (t.compType || c.compType || "HOLE").toUpperCase();
@@ -3235,7 +4030,7 @@
       const el = $(id);
       if (!el) return;
       const prev = el.value;
-      el.innerHTML = `<option value="">${ph}</option>` + Object.keys(dict || {}).map((k) => {
+      el.innerHTML = `<option value="">${ph}</option>` + sortMasterKeys(dict, fmt).map((k) => {
         const lbl = fmt(dict[k], k);
         return `<option value="${Core.escapeHtml(k)}">${Core.escapeHtml(lbl)}</option>`;
       }).join("");
@@ -3247,8 +4042,46 @@
 
     syncComponentSetupSelects();
 
-    if (State.csEditingKey) {
-      loadComponentSetupInputs(State.csEditingKey);
+    // Detect any unconfigured (AG, CH, Drawing Nominal) values arriving from Cloud
+    const detStrip = $("csDetectedDrawingsStrip");
+    if (detStrip) {
+      const missingPairs = [];
+      const seenMissing = new Set();
+      (State.measurements || []).forEach((m) => {
+        if (!m || !m.agId || !m.chId || !m.drawing) return;
+        const nom = parseFloat(m.drawing);
+        if (isNaN(nom) || nom <= 0) return;
+        const nomStr = nom.toFixed(4);
+        const mk = `${m.agId}|${m.chId}|${nomStr}`;
+        if (seenMissing.has(mk)) return;
+        seenMissing.add(mk);
+        if (!findEntryByAgChDrawing(State.tolerances, m.agId, m.chId, nomStr, true)) {
+          missingPairs.push({ ag: m.agId, ch: m.chId, nomStr });
+        }
+      });
+      if (missingPairs.length > 0) {
+        detStrip.style.display = "block";
+        detStrip.innerHTML = `<div style="padding:10px 12px; background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <div style="font-size:12px; font-weight:700; color:#92400E;">New Drawing Value(s) Detected without Tolerance Setup:</div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${missingPairs.slice(0, 8).map((mp) => `<button type="button" class="btn btn-sm cs-quick-cfg-btn" data-qag="${Core.escapeHtml(mp.ag)}" data-qch="${Core.escapeHtml(mp.ch)}" data-qnom="${Core.escapeHtml(mp.nomStr)}" style="background:#FFFFFF; border-color:#F59E0B; color:#B45309; font-weight:700;">+ ${Core.escapeHtml(mp.ag)} · ${Core.escapeHtml(mp.ch)} · ${Core.escapeHtml(mp.nomStr)} mm</button>`).join("")}
+          </div>
+        </div>`;
+        detStrip.querySelectorAll(".cs-quick-cfg-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            clearComponentSetupInputs();
+            if ($("csAgSelect")) $("csAgSelect").value = btn.getAttribute("data-qag");
+            renderComponentSetupTab();
+            if ($("csChSelect")) $("csChSelect").value = btn.getAttribute("data-qch");
+            if ($("csNominal")) $("csNominal").value = btn.getAttribute("data-qnom");
+            syncComponentSetupSelects();
+            if ($("csLowerTol")) $("csLowerTol").focus();
+          });
+        });
+      } else {
+        detStrip.style.display = "none";
+        detStrip.innerHTML = "";
+      }
     }
 
     // Render table
@@ -3259,14 +4092,17 @@
     ])).sort();
 
     if (keys.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:22px; color:var(--text-400);">No station tolerance specs saved yet. Select a detected Air Gauge &amp; Channel on the left to save.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:22px; color:var(--text-400);">No station tolerance specs saved yet. Select a detected Air Gauge &amp; Channel on the left to save.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = keys.map((k) => {
       const t = State.tolerances[k] || {};
       const c = State.componentSetup[k] || {};
-      const [ag, ch] = k.includes("|") ? k.split("|") : [k, "ALL"];
+      const parts = k.includes("|") ? k.split("|") : [k, "ALL"];
+      const ag = parts[0] || k;
+      const ch = parts[1] || "ALL";
+      const machTxt = c.machine_id ? resolveMachineName(c.machine_id) : "--";
       const isEditing = State.csEditingKey === k;
       return `<tr class="${isEditing ? "row-editing" : ""}">
         <td style="white-space:nowrap;">
@@ -3276,7 +4112,7 @@
           </div>
         </td>
         <td><span class="cs-type-badge">${Core.escapeHtml((t.compType || c.compType || "HOLE").toUpperCase())}</span></td>
-        <td class="mono" style="font-weight:700;">${Core.escapeHtml(t.nominal || c.nominal || "--")}</td>
+        <td class="mono" style="font-weight:700;">${Core.escapeHtml(t.nominal || c.nominal || parts[2] || "--")}</td>
         <td class="mono" style="white-space:nowrap;">
           <div class="cs-val-stack">
             <span class="val-top-green">${Core.escapeHtml(t.upperTol || "--")}</span>
@@ -3290,6 +4126,7 @@
           </div>
         </td>
         <td style="font-size:12px; color:var(--text-700);">${Core.escapeHtml(c.item_name || c.item_code || "--")}</td>
+        <td style="font-size:12px; color:var(--text-700);">${Core.escapeHtml(machTxt)}</td>
         <td style="font-size:12px; color:var(--text-700);">${Core.escapeHtml(c.customer_name || c.customer_code || "--")}</td>
         <td style="text-align:right; white-space:nowrap;">
           <div class="cs-actions-stack">
@@ -3319,8 +4156,6 @@
         delete State.tolerances[k];
         delete State.componentSetup[k];
         if (State.csEditingKey === k) clearComponentSetupInputs();
-        saveJson("CHERRY_PC_TOLERANCES", State.tolerances);
-        saveJson("CHERRY_PC_COMPONENT_SETUP", State.componentSetup);
         if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) {
           window.CHERRY_PC_CLOUD.config.writeTolerances(State.tolerances);
           window.CHERRY_PC_CLOUD.config.writeComponentSetup(State.componentSetup);
@@ -3392,6 +4227,7 @@
               <span class="badge badge-ag">${r.ag}</span>
               <span class="badge badge-ch">${r.ch}</span>
               <span class="badge ${r.isCustomLimit ? "badge-reject" : "badge-accept"} mono">${r.limitMins}m</span>
+              <span class="badge mono" data-idle-timer="${r.ag}|${r.ch}" style="background:#F1F5F9; color:#334155; border-color:#CBD5E1;">0m 00s</span>
               <span style="font-size:12px; color:var(--text-500); font-weight:600;">${Core.escapeHtml(resolveMachineName(r.cnc))}</span>
             </div>
             <div style="display:flex; gap:5px;">
@@ -3486,10 +4322,41 @@
     renderIdleLiveAlertsSection();
   }
 
+  function formatTimerMmSs(ms) {
+    const totalSec = Math.max(0, Math.floor((ms || 0) / 1000));
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${m}m ${String(s).padStart(2, "0")}s`;
+  }
+
   function renderIdleLiveAlertsSection() {
     const { results, activeCount, idleCount, nonOpCount } = evaluateAllStationsStatus();
     if ($("idlePageActiveVal")) $("idlePageActiveVal").textContent = String(activeCount);
     if ($("idlePageIdleVal")) $("idlePageIdleVal").textContent = String(idleCount);
+
+    results.forEach((r) => {
+      const tEl = document.querySelector(`[data-idle-timer="${r.ag}|${r.ch}"]`);
+      if (!tEl) return;
+      if (!r.opSt.operational) {
+        tEl.textContent = "Non-Op · Paused";
+        tEl.style.background = "#EEF2FF"; tEl.style.color = "#4338CA"; tEl.style.borderColor = "#C7D2FE";
+      } else if (r.evalSt.isClosed) {
+        tEl.textContent = "Holiday/Closed · Muted";
+        tEl.style.background = "#F1F5F9"; tEl.style.color = "#475569"; tEl.style.borderColor = "#CBD5E1";
+      } else if (r.evalSt.onBreak) {
+        tEl.textContent = "On Break · 0m 00s";
+        tEl.style.background = "#FFFBEB"; tEl.style.color = "#B45309"; tEl.style.borderColor = "#FDE68A";
+      } else if (r.evalSt.offShift) {
+        tEl.textContent = "Off-Shift · Muted";
+        tEl.style.background = "#F1F5F9"; tEl.style.color = "#475569"; tEl.style.borderColor = "#CBD5E1";
+      } else if (r.evalSt.isIdle) {
+        tEl.textContent = `Idle ${formatTimerMmSs(r.evalSt.idleMs)}`;
+        tEl.style.background = "#FEF2F2"; tEl.style.color = "#DC2626"; tEl.style.borderColor = "#FECACA";
+      } else {
+        tEl.textContent = `${formatTimerMmSs(r.evalSt.rawElapsedMs || 0)} / ${r.limitMins}m`;
+        tEl.style.background = "#ECFDF5"; tEl.style.color = "#059669"; tEl.style.borderColor = "#A7F3D0";
+      }
+    });
 
     const badge = $("idleOpSummaryBadge");
     if (badge) {
@@ -3502,7 +4369,7 @@
       }
     }
 
-    const liveAlerts = results.filter((r) => r.evalSt.isIdle);
+    const liveAlerts = results.filter((r) => r.evalSt.isIdle && !r.evalSt.nonOp && !r.evalSt.isClosed && !r.evalSt.offShift && !r.evalSt.onBreak);
     const liveEl = $("idleLiveAlertsList");
     if (liveEl) {
       if (liveAlerts.length === 0) {
@@ -3522,7 +4389,6 @@
   }
 
   function persistIdleConfig() {
-    saveJson("CHERRY_PC_IDLE", State.idle);
     if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) {
       window.CHERRY_PC_CLOUD.config.writeIdle(State.idle);
     }
@@ -3532,13 +4398,18 @@
 
   function setStationOpStatus(ag, ch, operational, reason, customNote) {
     const key = `${Core.formatAgId(ag)}|${Core.formatChId(ch)}`;
+    if (!State.idle) State.idle = { idleMinutes: 10, stations: {}, operationalGrace: {} };
+    if (!State.idle.operationalGrace) State.idle.operationalGrace = {};
     if (operational) {
       delete State.stationStatus[key];
+      // Reset idle timer cleanly to 0m 0s when station returns from Non-Operational
+      State.idle.operationalGrace[key] = Date.now();
     } else {
+      delete State.idle.operationalGrace[key];
       State.stationStatus[key] = { operational: false, reason: reason || "No Production", customNote: customNote || "", updatedAt: Date.now() };
     }
-    saveJson("CHERRY_PC_STATION_STATUS", State.stationStatus);
     if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) {
+      window.CHERRY_PC_CLOUD.config.writeIdle(State.idle);
       window.CHERRY_PC_CLOUD.config.writeStationStatus(State.stationStatus);
     }
     rebuildAlerts();
@@ -3631,7 +4502,6 @@
   }
 
   function persistShiftConfig() {
-    saveJson("CHERRY_PC_SHIFT", State.shift);
     if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) {
       window.CHERRY_PC_CLOUD.config.writeShift(State.shift);
     }
@@ -3640,7 +4510,6 @@
   }
 
   function persistCalendarConfig() {
-    saveJson("CHERRY_PC_CALENDAR", State.calendar);
     if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) {
       window.CHERRY_PC_CLOUD.config.writeCalendar(State.calendar);
     }
@@ -3692,11 +4561,18 @@
       if (reasonWrap) reasonWrap.style.display = "none";
     }
 
-    // Working day checkboxes
+    // Working day checkboxes & active preset pill highlight
     ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].forEach((d) => {
       const chk = $("calDay_" + d);
       if (chk) chk.checked = (wDays[d] !== false);
     });
+    const isDayOn = (d) => wDays[d] !== false;
+    const isMonFri = isDayOn("mon") && isDayOn("tue") && isDayOn("wed") && isDayOn("thu") && isDayOn("fri") && !isDayOn("sat") && !isDayOn("sun");
+    const isMonSat = isDayOn("mon") && isDayOn("tue") && isDayOn("wed") && isDayOn("thu") && isDayOn("fri") && isDayOn("sat") && !isDayOn("sun");
+    const isAll7 = isDayOn("mon") && isDayOn("tue") && isDayOn("wed") && isDayOn("thu") && isDayOn("fri") && isDayOn("sat") && isDayOn("sun");
+    if ($("presetMonFri")) $("presetMonFri").classList.toggle("is-active", isMonFri);
+    if ($("presetMonSat")) $("presetMonSat").classList.toggle("is-active", isMonSat);
+    if ($("presetAllDays")) $("presetAllDays").classList.toggle("is-active", isAll7);
 
     // Holiday list
     const holBadge = $("holidayCountBadge");
@@ -3737,50 +4613,546 @@
     }
   }
 
-  // --- 7.4 Inactive Data Log ---
-  function renderIdleLogTab() {
-    const { results } = evaluateAllStationsStatus();
-    const tbody = $("idleLogTableBody");
-    if (results.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:22px; color:var(--text-400);">No detected stations yet.</td></tr>`;
-      return;
+  // --- 7.4 Inactive Data Log (Historical + Live Inactivity Report & Cloud Storage) ---
+  function getIdleStationConfigs() {
+    const map = getDetectedStationMap();
+    const list = [];
+    Object.keys(map).sort(compareNatural).forEach((ag) => {
+      Object.keys(map[ag].channels).sort(compareNatural).forEach((ch) => {
+        const chData = (State.fleet[ag] && State.fleet[ag].channels && State.fleet[ag].channels[ch]) || null;
+        const opSt = getStationOpStatus(ag, ch);
+        const lim = getStationIdleLimit(ag, ch);
+        list.push({
+          ag,
+          ch,
+          cnc: (chData && chData.machine_id) || map[ag].cnc || "--",
+          limitMins: lim.idleMinutes,
+          operational: opSt.operational,
+          reason: opSt.reason,
+          graceMs: getStationGraceMs(ag, ch)
+        });
+      });
+    });
+    return list;
+  }
+
+  function syncIdleLogPresetButtons() {
+    document.querySelectorAll("[data-idlelogpreset]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.getAttribute("data-idlelogpreset") === State.idleLogPreset);
+    });
+  }
+
+  function applyIdleLogPreset(preset) {
+    const todayIso = Core.getTodayIso();
+    State.idleLogPreset = preset || "today";
+    syncIdleLogPresetButtons();
+
+    let fromIso = todayIso;
+    let toIso = todayIso;
+    if (preset === "yesterday") {
+      const dt = new Date();
+      dt.setDate(dt.getDate() - 1);
+      fromIso = Core.getTodayIso(dt.getTime());
+      toIso = fromIso;
+    } else if (preset === "7d") {
+      const dt = new Date();
+      dt.setDate(dt.getDate() - 6);
+      fromIso = Core.getTodayIso(dt.getTime());
+      toIso = todayIso;
+    } else if (preset === "all") {
+      const allDates = new Set([todayIso]);
+      (State.measurements || []).forEach((m) => { if (m && m.dateIso) allDates.add(m.dateIso); });
+      Object.keys(State.idleLogs || {}).forEach((d) => { if (/^\d{4}-\d{2}-\d{2}$/.test(d)) allDates.add(d); });
+      const sorted = Array.from(allDates).sort();
+      fromIso = sorted[0] || todayIso;
+      toIso = todayIso;
     }
-    tbody.innerHTML = results.map((r) => {
-      let stBadge = `<span class="badge badge-accept">Active</span>`;
-      let durText = "0s";
-      if (!r.opSt.operational) {
-        stBadge = `<span class="badge badge-nonop">Non-Op (${Core.escapeHtml(r.opSt.reason)})</span>`;
-        durText = "Paused";
-      } else if (r.evalSt.isClosed) {
-        stBadge = `<span class="badge badge-nonop" style="background:#475569; color:#FFF;">${Core.escapeHtml(r.evalSt.closeReason)}</span>`;
-        durText = "Muted";
-      } else if (r.evalSt.offShift) {
-        stBadge = `<span class="badge badge-nonop">Off-Shift</span>`;
-        durText = "Paused";
-      } else if (r.evalSt.onBreak) {
-        stBadge = `<span class="badge badge-rework">On Break (${Core.escapeHtml(r.evalSt.breakName)})</span>`;
-        durText = "Excluded";
-      } else if (r.evalSt.isIdle) {
-        stBadge = `<span class="badge badge-idle">Inactive</span>`;
-        durText = Core.formatDuration(r.evalSt.idleMs);
+    if ($("idleLogFromDate")) $("idleLogFromDate").value = fromIso;
+    if ($("idleLogToDate")) $("idleLogToDate").value = toIso;
+    syncIdleLogDatePickerLabels();
+  }
+
+  function buildIdleLogDayPayload(events) {
+    const byDate = {};
+    (events || []).forEach((ev) => {
+      if (!ev || !ev.dateIso || !ev.durationMs || ev.durationMs < 1000) return;
+      if (!byDate[ev.dateIso]) byDate[ev.dateIso] = {};
+      const key = `${ev.ag}_${ev.ch}_${ev.idleStartMs}`.replace(/[.$#\[\]\/|]/g, "_");
+      byDate[ev.dateIso][key] = {
+        ag: ev.ag,
+        ch: ev.ch,
+        cnc: ev.cnc || "--",
+        sh: ev.shiftCode || "S1",
+        shn: ev.shiftName || "Shift",
+        lim: ev.limitMins || 10,
+        lm: ev.lastActivityMs || ev.idleStartMs,
+        tr: ev.triggerType || "Last Reading",
+        st: ev.idleStartMs,
+        en: ev.idleEndMs,
+        dur: ev.durationMs,
+        er: ev.isLive ? "Live Snapshot" : (ev.endReason || "Resumed")
+      };
+    });
+    return byDate;
+  }
+
+  function syncIdleLogsToCloud(forceManual) {
+    const nowMs = Date.now();
+    if (!forceManual && (nowMs - (State.idleLogLastCloudSyncMs || 0)) < 45000) return 0;
+
+    // Reconstruct across recent 30 days / available measurements so yesterday & past days also persist
+    const todayIso = Core.getTodayIso(nowMs);
+    const dt30 = new Date(nowMs);
+    dt30.setDate(dt30.getDate() - 30);
+    const minIso = Core.getTodayIso(dt30.getTime());
+
+    const rep = Core.computeHistoricalIdleReport({
+      fromIso: minIso,
+      toIso: todayIso,
+      measurements: State.measurements,
+      stationList: getIdleStationConfigs(),
+      shiftCfg: State.shift,
+      calendarCfg: State.calendar,
+      storedLogsByDate: State.idleLogs,
+      nowMs
+    });
+
+    const grouped = buildIdleLogDayPayload(rep.events);
+    let writtenDays = 0;
+
+    Object.keys(grouped).forEach((dIso) => {
+      const existing = (State.idleLogs && State.idleLogs[dIso]) ? State.idleLogs[dIso] : {};
+      const mergedDay = Object.assign({}, existing);
+      let changed = false;
+
+      Object.keys(grouped[dIso]).forEach((ek) => {
+        const nextRec = grouped[dIso][ek];
+        const prevRec = existing[ek];
+        // Write only if new event, ended cleanly, or duration grew by >= 30s
+        if (!prevRec) {
+          mergedDay[ek] = nextRec;
+          changed = true;
+        } else {
+          const prevCompleted = prevRec.er && prevRec.er !== "Live Snapshot" && prevRec.er !== "Ongoing (Live)";
+          const nextCompleted = nextRec.er && nextRec.er !== "Live Snapshot" && nextRec.er !== "Ongoing (Live)";
+          const grewEnough = (nextRec.dur - (prevRec.dur || 0)) >= 30000;
+          if ((!prevCompleted && nextCompleted) || (nextRec.dur > (prevRec.dur || 0) && (forceManual || grewEnough))) {
+            mergedDay[ek] = nextRec;
+            changed = true;
+          }
+        }
+      });
+
+      if (changed) {
+        State.idleLogs[dIso] = mergedDay;
+        if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase && window.CHERRY_PC_CLOUD.config.writeIdleLogDay) {
+          window.CHERRY_PC_CLOUD.config.writeIdleLogDay(dIso, mergedDay);
+        }
+        writtenDays++;
       }
-      return `<tr>
-        <td><span class="badge badge-ag">${r.ag}</span> <span class="badge badge-ch">${r.ch}</span></td>
-        <td>${Core.escapeHtml(resolveMachineName(r.cnc))}</td>
-        <td class="mono">${r.limitMins}m</td>
-        <td>${stBadge}</td>
-        <td class="mono">${r.chData ? `${r.chData.date} ${r.chData.time}` : "--"}</td>
-        <td class="mono" style="font-weight:800;">${durText}</td>
-        <td><button type="button" class="btn btn-sm" onclick="pcNavigateTo('viewLiveData')">Inspect</button></td>
-      </tr>`;
-    }).join("");
+    });
+
+    if (writtenDays > 0 || forceManual) {
+      State.idleLogLastCloudSyncMs = nowMs;
+      const badge = $("idleLogCloudSyncBadge");
+      if (badge) {
+        badge.textContent = `Cloud Synced · ${Core.formatTimeHms(nowMs)}`;
+        badge.className = "badge badge-accept";
+      }
+    }
+    return writtenDays;
+  }
+
+  function renderIdleLogTab(liveTickOnly) {
+    const nowMs = Date.now();
+    const todayIso = Core.getTodayIso(nowMs);
+    const fromEl = $("idleLogFromDate");
+    const toEl = $("idleLogToDate");
+    if (fromEl && !fromEl.value) fromEl.value = todayIso;
+    if (toEl && !toEl.value) toEl.value = todayIso;
+    if (!liveTickOnly) syncIdleLogDatePickerLabels();
+
+    const agSel = $("idleLogFilterAg");
+    const chSel = $("idleLogFilterCh");
+    const shSel = $("idleLogFilterShift");
+    const stSel = $("idleLogFilterStatus");
+
+    const stationConfigs = getIdleStationConfigs();
+    const agSet = new Set(stationConfigs.map((s) => s.ag));
+    const chSet = new Set();
+    Object.values(State.idleLogs || {}).forEach((dayBucket) => {
+      Object.values(dayBucket || {}).forEach((ev) => {
+        if (ev && ev.ag) agSet.add(Core.formatAgId(ev.ag));
+        if (ev && ev.ch) chSet.add(Core.formatChId(ev.ch));
+      });
+    });
+
+    const ags = Array.from(agSet).sort(compareNatural);
+    const curAg = (agSel && agSel.value) || "ALL";
+    if (agSel) {
+      const nextSig = ags.join("|");
+      if (!liveTickOnly || agSel.getAttribute("data-optsig") !== nextSig) {
+        agSel.setAttribute("data-optsig", nextSig);
+        agSel.innerHTML = `<option value="ALL">All Gauges</option>` + ags.map((a) => `<option value="${a}">${a}</option>`).join("");
+        agSel.value = ags.includes(curAg) ? curAg : "ALL";
+        syncCustomSelect("idleLogFilterAg");
+      }
+    }
+
+    const activeAg = (agSel && agSel.value) || "ALL";
+    stationConfigs.forEach((s) => {
+      if (activeAg === "ALL" || s.ag === activeAg) chSet.add(s.ch);
+    });
+    const chs = Array.from(chSet).sort(compareNatural);
+    const curCh = (chSel && chSel.value) || "ALL";
+    if (chSel) {
+      const nextSig = chs.join("|");
+      if (!liveTickOnly || chSel.getAttribute("data-optsig") !== nextSig) {
+        chSel.setAttribute("data-optsig", nextSig);
+        chSel.innerHTML = `<option value="ALL">All Channels</option>` + chs.map((c) => `<option value="${c}">${c}</option>`).join("");
+        chSel.value = chs.includes(curCh) ? curCh : "ALL";
+        syncCustomSelect("idleLogFilterCh");
+      }
+    }
+
+    const activeShifts = Core.getActiveShifts(State.shift);
+    const isGenShift = activeShifts.length <= 1 || !!(State.shift && (State.shift.preset === "general" || State.shift.preset === "1_shift"));
+    const shiftCodes = isGenShift ? ["GS"] : activeShifts.map((_, i) => `S${i + 1}`);
+    if (shSel) {
+      const nextSig = shiftCodes.join("|");
+      const curSh = shSel.value || "ALL";
+      if (!liveTickOnly || shSel.getAttribute("data-optsig") !== nextSig) {
+        shSel.setAttribute("data-optsig", nextSig);
+        shSel.innerHTML = `<option value="ALL">All Shifts</option>` + activeShifts.map((sh, i) => {
+          const code = isGenShift ? "GS" : `S${i + 1}`;
+          return `<option value="${code}">${code} (${Core.escapeHtml(sh.start)}–${Core.escapeHtml(sh.end)})</option>`;
+        }).join("");
+        shSel.value = shiftCodes.includes(curSh) ? curSh : "ALL";
+        syncCustomSelect("idleLogFilterShift");
+      }
+    }
+    if (stSel && !liveTickOnly) syncCustomSelect("idleLogFilterStatus");
+
+    const fromIso = (fromEl && fromEl.value) || todayIso;
+    const toIso = (toEl && toEl.value) || todayIso;
+    const fAg = (agSel && agSel.value) || "ALL";
+    const fCh = (chSel && chSel.value) || "ALL";
+    const fShift = (shSel && shSel.value) || "ALL";
+    const fStatus = (stSel && stSel.value) || "ALL";
+
+    const report = Core.computeHistoricalIdleReport({
+      fromIso,
+      toIso,
+      measurements: State.measurements,
+      stationList: stationConfigs,
+      shiftCfg: State.shift,
+      calendarCfg: State.calendar,
+      storedLogsByDate: State.idleLogs,
+      nowMs
+    });
+
+    const filteredEvents = report.events.filter((ev) => {
+      if (fAg !== "ALL" && ev.ag !== fAg) return false;
+      if (fCh !== "ALL" && ev.ch !== fCh) return false;
+      if (fShift !== "ALL" && ev.shiftCode !== fShift) return false;
+      if (fStatus === "LIVE" && !ev.isLive) return false;
+      if (fStatus === "COMPLETED" && ev.isLive) return false;
+      return true;
+    });
+
+    State.idleLogFiltered = filteredEvents;
+
+    // Summary metrics
+    let totalMs = 0;
+    let liveCount = 0;
+    let completedCount = 0;
+    let longestEv = null;
+    const agUnits = new Set();
+    const stUnits = new Set();
+    const byStationMap = {};
+
+    const liveEvalMap = {};
+    const { results: liveResults } = evaluateAllStationsStatus();
+    liveResults.forEach((r) => { liveEvalMap[`${r.ag}|${r.ch}`] = r; });
+
+    filteredEvents.forEach((ev) => {
+      totalMs += ev.durationMs;
+      if (ev.isLive) liveCount++; else completedCount++;
+      agUnits.add(ev.ag);
+      stUnits.add(`${ev.ag}|${ev.ch}`);
+      if (!longestEv || ev.durationMs > longestEv.durationMs) longestEv = ev;
+
+      const sk = `${ev.ag}|${ev.ch}`;
+      if (!byStationMap[sk]) {
+        byStationMap[sk] = {
+          ag: ev.ag,
+          ch: ev.ch,
+          cnc: ev.cnc || "--",
+          limitMins: ev.limitMins,
+          stops: 0,
+          totalMs: 0,
+          longestMs: 0,
+          firstStartMs: ev.idleStartMs,
+          lastEndMs: ev.idleEndMs,
+          hasLive: false
+        };
+      }
+      const st = byStationMap[sk];
+      st.stops += 1;
+      st.totalMs += ev.durationMs;
+      if (ev.durationMs > st.longestMs) st.longestMs = ev.durationMs;
+      if (ev.idleStartMs < st.firstStartMs) st.firstStartMs = ev.idleStartMs;
+      if (ev.idleEndMs > st.lastEndMs) st.lastEndMs = ev.idleEndMs;
+      if (ev.isLive) st.hasLive = true;
+    });
+
+    const stationSummary = Object.values(byStationMap).sort((a, b) => {
+      if (b.totalMs !== a.totalMs) return b.totalMs - a.totalMs;
+      return compareNatural(`${a.ag}|${a.ch}`, `${b.ag}|${b.ch}`);
+    });
+    State.idleLogStationSummary = stationSummary;
+
+    const avgMs = filteredEvents.length > 0 ? Math.round(totalMs / filteredEvents.length) : 0;
+    if ($("idleLogKpiTotalTime")) $("idleLogKpiTotalTime").textContent = Core.formatDurationFull(totalMs);
+    if ($("idleLogKpiTotalSub")) {
+      $("idleLogKpiTotalSub").textContent = filteredEvents.length > 0
+        ? `Avg ${Core.formatDurationFull(avgMs)} / stop`
+        : "No inactivity in selected range";
+    }
+    if ($("idleLogKpiAgCh")) $("idleLogKpiAgCh").textContent = `${agUnits.size} AG · ${stUnits.size} CH`;
+    if ($("idleLogKpiAgChSub")) $("idleLogKpiAgChSub").textContent = `${liveCount} station(s) live inactive now`;
+    if ($("idleLogKpiEvents")) $("idleLogKpiEvents").textContent = String(filteredEvents.length);
+    if ($("idleLogKpiEventsSub")) $("idleLogKpiEventsSub").textContent = `${completedCount} completed · ${liveCount} ongoing`;
+    if ($("idleLogKpiLongest")) $("idleLogKpiLongest").textContent = longestEv ? Core.formatDurationFull(longestEv.durationMs) : "0s";
+    if ($("idleLogKpiLongestSub")) {
+      $("idleLogKpiLongestSub").textContent = longestEv
+        ? `${longestEv.ag} · ${longestEv.ch} (${longestEv.date} · ${longestEv.shiftCode})`
+        : "--";
+    }
+
+    const rangeText = report.fromIso === report.toIso
+      ? (report.fromIso === todayIso ? `Today (${Core.formatIsoToDmy(report.fromIso)})` : Core.formatIsoToDmy(report.fromIso))
+      : `${Core.formatIsoToDmy(report.fromIso)} → ${Core.formatIsoToDmy(report.toIso)}`;
+    if ($("idleLogRangeBadge")) $("idleLogRangeBadge").textContent = rangeText;
+
+    // Render Station-Wise Summary Table
+    const stBody = $("idleLogStationSummaryBody");
+    if (stBody) {
+      if (stationSummary.length === 0) {
+        stBody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:20px; color:var(--text-400);">No station inactivity recorded for ${Core.escapeHtml(rangeText)}.</td></tr>`;
+      } else {
+        const multiDay = report.fromIso !== report.toIso;
+        stBody.innerHTML = stationSummary.map((st) => {
+          const lr = liveEvalMap[`${st.ag}|${st.ch}`];
+          let liveBadge = `<span class="badge badge-accept">Active</span>`;
+          if (lr) {
+            if (!lr.opSt.operational) liveBadge = `<span class="badge badge-nonop">Non-Op</span>`;
+            else if (lr.evalSt.isClosed) liveBadge = `<span class="badge badge-nonop">Closed</span>`;
+            else if (lr.evalSt.offShift) liveBadge = `<span class="badge badge-nonop">Off-Shift</span>`;
+            else if (lr.evalSt.onBreak) liveBadge = `<span class="badge badge-rework">On Break</span>`;
+            else if (lr.evalSt.isIdle) liveBadge = `<span class="badge badge-idle">Live Idle ${Core.formatDuration(lr.evalSt.idleMs)}</span>`;
+          }
+          const fStr = multiDay ? `${Core.formatIsoToDmy(Core.getTodayIso(st.firstStartMs)).slice(0, 5)} ${Core.formatTimeHms(st.firstStartMs)}` : Core.formatTimeHms(st.firstStartMs);
+          const lStr = st.hasLive ? `Live (${Core.formatTimeHms(st.lastEndMs)})` : (multiDay ? `${Core.formatIsoToDmy(Core.getTodayIso(st.lastEndMs)).slice(0, 5)} ${Core.formatTimeHms(st.lastEndMs)}` : Core.formatTimeHms(st.lastEndMs));
+          const isFocused = fAg === st.ag && fCh === st.ch;
+          return `<tr>
+            <td><span class="badge badge-ag">${st.ag}</span> <span class="badge badge-ch">${st.ch}</span></td>
+            <td>${Core.escapeHtml(resolveMachineName(st.cnc))}</td>
+            <td class="mono">${st.limitMins}m</td>
+            <td class="mono" style="font-weight:700;">${st.stops}</td>
+            <td class="mono" style="font-weight:800; color:var(--cherry);">${Core.formatDurationFull(st.totalMs)}</td>
+            <td class="mono" style="font-weight:700; color:var(--amber);">${Core.formatDurationFull(st.longestMs)}</td>
+            <td class="mono">${Core.escapeHtml(fStr)} → ${Core.escapeHtml(lStr)}</td>
+            <td>${liveBadge}</td>
+            <td style="text-align:right;">
+              <button type="button" class="btn btn-sm idle-st-focus-btn ${isFocused ? "is-active" : ""}" data-fag="${st.ag}" data-fch="${st.ch}">${isFocused ? "Show All" : "Filter"}</button>
+            </td>
+          </tr>`;
+        }).join("");
+
+        stBody.querySelectorAll(".idle-st-focus-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const fag = btn.getAttribute("data-fag");
+            const fch = btn.getAttribute("data-fch");
+            if (agSel && chSel) {
+              if (agSel.value === fag && chSel.value === fch) {
+                agSel.value = "ALL";
+                chSel.value = "ALL";
+              } else {
+                agSel.value = fag;
+                chSel.value = fch;
+              }
+              renderIdleLogTab(false);
+            }
+          });
+        });
+      }
+    }
+
+    // Render Detailed From -> To Timeline Table
+    const tbody = $("idleLogTableBody");
+    if (tbody) {
+      if (filteredEvents.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="11" style="text-align:center; padding:22px; color:var(--text-400);">No inactivity intervals recorded for the selected filters.</td></tr>`;
+      } else {
+        tbody.innerHTML = filteredEvents.map((ev, idx) => {
+          const fromHms = Core.formatTimeHms(ev.idleStartMs);
+          const toHms = ev.isLive ? `Live (${Core.formatTimeHms(ev.idleEndMs)})` : Core.formatTimeHms(ev.idleEndMs);
+          const refHms = Core.formatTimeHms(ev.lastActivityMs);
+          let stBadge = `<span class="badge badge-rework">${Core.escapeHtml(ev.endReason || "Resumed")}</span>`;
+          if (ev.isLive) stBadge = `<span class="badge badge-idle">● Live Inactive</span>`;
+          else if (ev.endReason === "Resumed") stBadge = `<span class="badge badge-accept">Resumed</span>`;
+          else if (ev.endReason === "Shift Ended" || ev.endReason === "Break Start") stBadge = `<span class="badge badge-nonop">${Core.escapeHtml(ev.endReason)}</span>`;
+
+          return `<tr class="${ev.isLive ? "row-editing" : ""}">
+            <td class="mono">${idx + 1}</td>
+            <td class="mono">${Core.escapeHtml(ev.date)}</td>
+            <td style="white-space:nowrap;"><span class="badge badge-ag">${ev.ag}</span> <span class="badge badge-ch">${ev.ch}</span></td>
+            <td>${Core.escapeHtml(resolveMachineName(ev.cnc))}</td>
+            <td><span class="badge badge-rework">${Core.escapeHtml(ev.shiftCode)}</span></td>
+            <td class="mono">${ev.limitMins}m</td>
+            <td class="mono" style="font-size:11.5px; color:var(--text-600);">${refHms} <span style="color:var(--text-400);">(${Core.escapeHtml(ev.triggerType)})</span></td>
+            <td class="mono" style="font-weight:800; color:var(--cherry);">${fromHms}</td>
+            <td class="mono" style="font-weight:800; color:var(--text-900);">${Core.escapeHtml(toHms)}</td>
+            <td class="mono" style="font-weight:800; color:var(--cherry);">${Core.formatDurationFull(ev.durationMs)}</td>
+            <td>${stBadge}</td>
+          </tr>`;
+        }).join("");
+      }
+    }
+
+    if ($("idleLogFooterSummary")) {
+      $("idleLogFooterSummary").textContent = `Showing ${filteredEvents.length} inactivity period(s) · ${agUnits.size} AG · ${stUnits.size} CH · ${rangeText}`;
+    }
+    if ($("idleLogFooterDuration")) {
+      $("idleLogFooterDuration").textContent = `Total Inactive: ${Core.formatDurationFull(totalMs)}`;
+    }
+
+    // Light throttled Cloud backup of daily inactivity history
+    syncIdleLogsToCloud(false);
+  }
+
+  function exportIdleLogCsv() {
+    const rows = State.idleLogFiltered || [];
+    if (rows.length === 0) { showToast("No inactivity records to export.", "err"); return; }
+    const header = ["S.No", "Date", "Air Gauge", "Channel", "Machine", "Shift", "Limit (Min)", "Last Reading / Ref Time", "Trigger", "Inactive From", "Inactive To", "Inactive Duration", "Duration (Seconds)", "Status"];
+    const lines = [header.map((h) => `"${h}"`).join(",")];
+    rows.forEach((ev, idx) => {
+      const vals = [
+        idx + 1,
+        ev.date,
+        ev.ag,
+        ev.ch,
+        resolveMachineName(ev.cnc),
+        ev.shiftCode,
+        ev.limitMins,
+        Core.formatTimeHms(ev.lastActivityMs),
+        ev.triggerType || "Last Reading",
+        Core.formatTimeHms(ev.idleStartMs),
+        ev.isLive ? `Live (${Core.formatTimeHms(ev.idleEndMs)})` : Core.formatTimeHms(ev.idleEndMs),
+        Core.formatDurationFull(ev.durationMs),
+        Math.round((ev.durationMs || 0) / 1000),
+        ev.isLive ? "Live Inactive" : (ev.endReason || "Completed")
+      ];
+      lines.push(vals.map((v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`).join(","));
+    });
+    const fromIso = ($("idleLogFromDate") && $("idleLogFromDate").value) || Core.getTodayIso();
+    const toIso = ($("idleLogToDate") && $("idleLogToDate").value) || fromIso;
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `Cherry_Inactivity_Report_${fromIso}_to_${toIso}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Exported ${rows.length} inactivity record(s) to CSV`, "ok");
+  }
+
+  function printIdleLogPdf() {
+    const rows = State.idleLogFiltered || [];
+    const stRows = State.idleLogStationSummary || [];
+    const org = (State.auth.organization && State.auth.organization.name) || "Cherry Precision Products";
+    const totalMs = rows.reduce((s, r) => s + (r.durationMs || 0), 0);
+    const agCnt = new Set(rows.map((r) => r.ag)).size;
+    const chCnt = new Set(rows.map((r) => `${r.ag}|${r.ch}`)).size;
+    const fromIso = ($("idleLogFromDate") && $("idleLogFromDate").value) || Core.getTodayIso();
+    const toIso = ($("idleLogToDate") && $("idleLogToDate").value) || fromIso;
+    const area = $("printableReportArea");
+    if (!area) return;
+
+    area.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #E11D48; padding-bottom:10px; margin-bottom:14px;">
+        <img src="assets/cherry_full_logo.png" style="height:42px;" />
+        <div style="text-align:right;">
+          <h2 style="margin:0; font-size:18px;">STATION INACTIVITY REPORT</h2>
+          <div style="font-size:11px; color:#475569;">${Core.escapeHtml(org)} · Period: ${Core.formatIsoToDmy(fromIso)} to ${Core.formatIsoToDmy(toIso)} · Generated ${new Date().toLocaleString()}</div>
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:14px; font-size:12px;">
+        <div style="border:1px solid #FECDD3; background:#FFF1F2; color:#BE123C; padding:8px; border-radius:8px;"><b>Total Inactive Time:</b><br/>${Core.formatDurationFull(totalMs)}</div>
+        <div style="border:1px solid #CBD5E1; padding:8px; border-radius:8px;"><b>Inactive AG &amp; CH:</b><br/>${agCnt} AG · ${chCnt} CH</div>
+        <div style="border:1px solid #CBD5E1; padding:8px; border-radius:8px;"><b>Total Incidents:</b><br/>${rows.length}</div>
+        <div style="border:1px solid #FDE68A; background:#FFFBEB; color:#B45309; padding:8px; border-radius:8px;"><b>Longest Stop:</b><br/>${rows.length ? Core.formatDurationFull(Math.max(...rows.map((r) => r.durationMs || 0))) : "0s"}</div>
+      </div>
+      <h3 style="margin:0 0 6px; font-size:13px;">Station-Wise Summary</h3>
+      <table style="width:100%; border-collapse:collapse; font-size:10.5px; margin-bottom:14px;">
+        <thead><tr style="background:#F1F5F9;">
+          <th style="border:1px solid #CBD5E1; padding:5px;">Station</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Machine</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Limit</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Stops</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Total Inactive Time</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Longest Stop</th>
+        </tr></thead>
+        <tbody>
+          ${stRows.map((st) => `<tr>
+            <td style="border:1px solid #E2E8F0; padding:4px;"><b>${st.ag} · ${st.ch}</b></td>
+            <td style="border:1px solid #E2E8F0; padding:4px;">${Core.escapeHtml(resolveMachineName(st.cnc))}</td>
+            <td style="border:1px solid #E2E8F0; padding:4px;">${st.limitMins}m</td>
+            <td style="border:1px solid #E2E8F0; padding:4px;">${st.stops}</td>
+            <td style="border:1px solid #E2E8F0; padding:4px;"><b>${Core.formatDurationFull(st.totalMs)}</b></td>
+            <td style="border:1px solid #E2E8F0; padding:4px;">${Core.formatDurationFull(st.longestMs)}</td>
+          </tr>`).join("")}
+        </tbody>
+      </table>
+      <h3 style="margin:0 0 6px; font-size:13px;">Detailed Inactivity Timeline (From → To Time)</h3>
+      <table style="width:100%; border-collapse:collapse; font-size:10.5px;">
+        <thead><tr style="background:#F1F5F9;">
+          <th style="border:1px solid #CBD5E1; padding:5px;">#</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Date</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">AG · CH</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Machine</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Shift</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Last Ref</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Inactive From</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Inactive To</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Duration</th>
+          <th style="border:1px solid #CBD5E1; padding:5px;">Status</th>
+        </tr></thead>
+        <tbody>
+          ${rows.map((ev, idx) => `<tr>
+            <td style="border:1px solid #E2E8F0; padding:4px;">${idx + 1}</td>
+            <td style="border:1px solid #E2E8F0; padding:4px;">${Core.escapeHtml(ev.date)}</td>
+            <td style="border:1px solid #E2E8F0; padding:4px;">${ev.ag} · ${ev.ch}</td>
+            <td style="border:1px solid #E2E8F0; padding:4px;">${Core.escapeHtml(resolveMachineName(ev.cnc))}</td>
+            <td style="border:1px solid #E2E8F0; padding:4px;">${Core.escapeHtml(ev.shiftCode)}</td>
+            <td style="border:1px solid #E2E8F0; padding:4px;">${Core.formatTimeHms(ev.lastActivityMs)}</td>
+            <td style="border:1px solid #E2E8F0; padding:4px;"><b>${Core.formatTimeHms(ev.idleStartMs)}</b></td>
+            <td style="border:1px solid #E2E8F0; padding:4px;"><b>${ev.isLive ? `Live (${Core.formatTimeHms(ev.idleEndMs)})` : Core.formatTimeHms(ev.idleEndMs)}</b></td>
+            <td style="border:1px solid #E2E8F0; padding:4px;"><b>${Core.formatDurationFull(ev.durationMs)}</b></td>
+            <td style="border:1px solid #E2E8F0; padding:4px;">${ev.isLive ? "Live Inactive" : Core.escapeHtml(ev.endReason || "Resumed")}</td>
+          </tr>`).join("")}
+        </tbody>
+      </table>
+    `;
+    setTimeout(() => window.print(), 120);
   }
 
   // --- 7.5–7.10 Plant Masters (Air Gauges, Machines, Items, Processes, Operators, Customers) ---
   function renderSimpleMaster(tbodyId, dict, cols, onEdit, onDelete, editingKey) {
     const tbody = $(tbodyId);
     if (!tbody) return;
-    const keys = Object.keys(dict || {}).sort();
+    const keys = sortMasterKeys(dict);
     if (keys.length === 0) {
       tbody.innerHTML = `<tr><td colspan="${cols.length + 1}" style="text-align:center; padding:20px; color:var(--text-400);">No entries saved yet. Add one on the left to sync to Cloud.</td></tr>`;
       return;
@@ -3821,7 +5193,6 @@
       (k) => {
         delete State.machines[k];
         if (State.machEditingKey === k) clearMachineInputs();
-        saveJson("CHERRY_PC_MACHINES", State.machines);
         if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) window.CHERRY_PC_CLOUD.config.writeMachines(State.machines);
         renderMachineMasterTab();
         showToast(`Deleted machine ${k}`, "ok");
@@ -3852,7 +5223,6 @@
       (k) => {
         delete State.items[k];
         if (State.itemEditingKey === k) clearItemInputs();
-        saveJson("CHERRY_PC_ITEMS", State.items);
         if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) window.CHERRY_PC_CLOUD.config.writeItems(State.items);
         renderItemMasterTab();
         showToast(`Deleted item ${k}`, "ok");
@@ -3883,7 +5253,6 @@
       (k) => {
         delete State.operators[k];
         if (State.opEditingKey === k) clearOperatorInputs();
-        saveJson("CHERRY_PC_OPERATORS", State.operators);
         if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) window.CHERRY_PC_CLOUD.config.writeOperators(State.operators);
         renderOperatorMasterTab();
         showToast(`Deleted operator ${k}`, "ok");
@@ -3916,7 +5285,6 @@
       (k) => {
         delete State.customers[k];
         if (State.custEditingKey === k) clearCustomerInputs();
-        saveJson("CHERRY_PC_CUSTOMERS", State.customers);
         if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) window.CHERRY_PC_CLOUD.config.writeCustomers(State.customers);
         renderCustomerMasterTab();
         showToast(`Deleted customer ${k}`, "ok");
@@ -3969,7 +5337,6 @@
         const k = b.getAttribute("data-k");
         delete State.auth.user_access[k];
         if (State.uaEditingKey === k) clearUserAccessInputs();
-        saveJson("CHERRY_PC_USER_ACCESS", State.auth.user_access);
         if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) {
           window.CHERRY_PC_CLOUD.auth.removeUserAccess(k);
         }
@@ -4082,33 +5449,32 @@
     onApply: null
   };
 
+  function syncDateRangeLabelPair(fromInputId, toInputId, fromLblId, toLblId, emptyText) {
+    const syncOne = (inId, lblId) => {
+      const val = $(inId) ? String($(inId).value || "").trim() : "";
+      const lbl = $(lblId);
+      if (!lbl) return;
+      if (val && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+        const p = val.split("-");
+        lbl.textContent = `${p[2]}-${p[1]}-${p[0]}`;
+        lbl.style.color = "var(--text-900)";
+        lbl.style.fontWeight = "700";
+      } else {
+        lbl.textContent = emptyText || "All Dates";
+        lbl.style.color = "var(--text-600)";
+        lbl.style.fontWeight = "600";
+      }
+    };
+    syncOne(fromInputId, fromLblId);
+    syncOne(toInputId, toLblId);
+  }
+
   function syncReportDatePickerLabels() {
-    const fVal = $("repFromDate") ? String($("repFromDate").value || "").trim() : "";
-    const tVal = $("repToDate") ? String($("repToDate").value || "").trim() : "";
-    if ($("lblRepFromDate")) {
-      if (fVal && /^\d{4}-\d{2}-\d{2}$/.test(fVal)) {
-        const p = fVal.split("-");
-        $("lblRepFromDate").textContent = `${p[2]}-${p[1]}-${p[0]}`;
-        $("lblRepFromDate").style.color = "var(--text-900)";
-        $("lblRepFromDate").style.fontWeight = "700";
-      } else {
-        $("lblRepFromDate").textContent = "All Dates";
-        $("lblRepFromDate").style.color = "var(--text-600)";
-        $("lblRepFromDate").style.fontWeight = "600";
-      }
-    }
-    if ($("lblRepToDate")) {
-      if (tVal && /^\d{4}-\d{2}-\d{2}$/.test(tVal)) {
-        const p = tVal.split("-");
-        $("lblRepToDate").textContent = `${p[2]}-${p[1]}-${p[0]}`;
-        $("lblRepToDate").style.color = "var(--text-900)";
-        $("lblRepToDate").style.fontWeight = "700";
-      } else {
-        $("lblRepToDate").textContent = "All Dates";
-        $("lblRepToDate").style.color = "var(--text-600)";
-        $("lblRepToDate").style.fontWeight = "600";
-      }
-    }
+    syncDateRangeLabelPair("repFromDate", "repToDate", "lblRepFromDate", "lblRepToDate", "All Dates");
+  }
+
+  function syncIdleLogDatePickerLabels() {
+    syncDateRangeLabelPair("idleLogFromDate", "idleLogToDate", "lblIdleLogFromDate", "lblIdleLogToDate", "Today");
   }
 
   function renderPcCalendarGrid() {
@@ -4337,13 +5703,20 @@
     // Live Data filters & export
     ["liveFilterAg", "liveFilterStatus"].forEach((id) => $(id).addEventListener("change", renderLiveDataView));
     $("liveSearchInput").addEventListener("input", renderLiveDataView);
-    $("liveExportCsvBtn").addEventListener("click", () => exportRowsToCsv(State.measurements, `Cherry_Live_Data_${Core.getTodayIso()}.csv`));
+    $("liveExportCsvBtn").addEventListener("click", () => {
+      const exportList = Array.isArray(State.liveFilteredRows)
+        ? State.liveFilteredRows
+        : Core.getTodayShiftBuckets(State.measurements, State.shift, Core.getTodayIso()).allRows;
+      exportRowsToCsv(exportList, `Cherry_Live_Data_${Core.getTodayIso()}.csv`);
+    });
 
     // Run Chart controls (2-col grid default + scrollback + fullscreen inspection)
     $("btnAddRunChart").addEventListener("click", () => {
+      if (!Array.isArray(State.runChartPanels)) State.runChartPanels = [];
       const pairs = getAllDetectedStationPairs();
       const nextPair = pairs[State.runChartPanels.length % Math.max(1, pairs.length)] || { ag: "", ch: "" };
       State.runChartPanels.push({ ag: nextPair.ag, ch: nextPair.ch, start: 0, autoFollow: true });
+      persistRunChartPanels();
       renderRunChartView();
     });
 
@@ -4531,7 +5904,8 @@
       });
     });
     $("repResetFiltersBtn").addEventListener("click", () => {
-      $("repFromDate").value = ""; $("repToDate").value = "";
+      const todayIso = Core.getTodayIso();
+      $("repFromDate").value = todayIso; $("repToDate").value = todayIso;
       syncReportDatePickerLabels();
       $("repFromTimeVal").value = ""; $("lblRepFromTime").textContent = "00:00:00";
       $("repToTimeVal").value = ""; $("lblRepToTime").textContent = "23:59:59";
@@ -4559,7 +5933,7 @@
       renderReportsView();
     });
     $("repSelectAllChk").addEventListener("change", (e) => {
-      const rows = (State.reportFiltered || []).slice(0, 600);
+      const rows = State.reportFiltered || [];
       if (e.target.checked) rows.forEach((r) => State.reportSelectedIds.add(r.id));
       else State.reportSelectedIds.clear();
       renderReportsView();
@@ -4618,14 +5992,15 @@
       const lsl = lRaw > nom / 2 ? lRaw : (nom - Math.abs(lRaw));
       if (usl <= lsl) { showToast("Upper tolerance must be greater than Lower tolerance.", "err"); return; }
 
-      const key = `${ag}|${ch}`;
+      const nomKey = nom.toFixed(4);
+      const key = `${ag}|${ch}|${nomKey}`;
       const oldKey = State.csEditingKey;
       if (oldKey && oldKey !== key) {
         delete State.tolerances[oldKey];
         delete State.componentSetup[oldKey];
       }
       State.tolerances[key] = {
-        nominal: nom.toFixed(4),
+        nominal: nomKey,
         upperTol: (uRaw >= 0 ? "+" : "") + uRaw.toFixed(4),
         lowerTol: "-" + Math.abs(lRaw).toFixed(4),
         usl: usl.toFixed(4),
@@ -4639,7 +6014,7 @@
       State.componentSetup[key] = {
         airgauge_id: ag,
         channel: ch,
-        nominal: nom.toFixed(4),
+        nominal: nomKey,
         utl: usl.toFixed(4),
         ltl: lsl.toFixed(4),
         compType: State.csFeatureType,
@@ -4649,8 +6024,6 @@
         customer_name: custCode && State.customers[custCode] ? State.customers[custCode].name : "",
         machine_id: machId
       };
-      saveJson("CHERRY_PC_TOLERANCES", State.tolerances);
-      saveJson("CHERRY_PC_COMPONENT_SETUP", State.componentSetup);
       if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) {
         window.CHERRY_PC_CLOUD.config.writeTolerances(State.tolerances);
         window.CHERRY_PC_CLOUD.config.writeComponentSetup(State.componentSetup);
@@ -4658,7 +6031,7 @@
       reclassifyAllMeasurements();
       clearComponentSetupInputs();
       renderComponentSetupTab();
-      showToast(`Saved & synced ${ag} · ${ch} tolerances to Cloud!`, "ok");
+      showToast(`Saved & synced ${ag} · ${ch} (${nomKey} mm) to Cloud!`, "ok");
     });
 
     // Idle Time controls
@@ -4679,7 +6052,10 @@
       const mins = Math.max(1, Math.min(180, parseInt($("idleMinsInput").value, 10) || 10));
       if (!ag || !ch) { showToast("Select a detected Air Gauge and Channel.", "err"); return; }
       if (!State.idle.stations) State.idle.stations = {};
-      State.idle.stations[`${ag}|${ch}`] = { idleMinutes: mins };
+      if (!State.idle.operationalGrace) State.idle.operationalGrace = {};
+      const stKey = `${ag}|${ch}`;
+      State.idle.stations[stKey] = { idleMinutes: mins };
+      State.idle.operationalGrace[stKey] = Date.now();
       persistIdleConfig();
       showToast(`Saved ${ag} · ${ch} idle limit: ${mins}m`, "ok");
     });
@@ -4760,27 +6136,31 @@
         showToast(`Plant marked CLOSED: ${reason}`, "warn");
       });
     }
+    const applyWorkingDaysPreset = (presetMap) => {
+      if (!State.calendar) State.calendar = {};
+      State.calendar.working_days = Object.assign({}, presetMap);
+      renderPlantCalendarTab();
+    };
     if ($("presetMonSat")) {
-      $("presetMonSat").addEventListener("click", () => {
-        if (!State.calendar) State.calendar = {};
-        State.calendar.working_days = { mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: false };
-        renderPlantCalendarTab();
-      });
+      $("presetMonSat").addEventListener("click", () => applyWorkingDaysPreset({ mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: false }));
     }
     if ($("presetMonFri")) {
-      $("presetMonFri").addEventListener("click", () => {
-        if (!State.calendar) State.calendar = {};
-        State.calendar.working_days = { mon: true, tue: true, wed: true, thu: true, fri: false, sat: false, sun: false };
-        renderPlantCalendarTab();
-      });
+      $("presetMonFri").addEventListener("click", () => applyWorkingDaysPreset({ mon: true, tue: true, wed: true, thu: true, fri: true, sat: false, sun: false }));
     }
     if ($("presetAllDays")) {
-      $("presetAllDays").addEventListener("click", () => {
-        if (!State.calendar) State.calendar = {};
-        State.calendar.working_days = { mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: true };
-        renderPlantCalendarTab();
-      });
+      $("presetAllDays").addEventListener("click", () => applyWorkingDaysPreset({ mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: true }));
     }
+    ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].forEach((d) => {
+      const chk = $("calDay_" + d);
+      if (chk) {
+        chk.addEventListener("change", () => {
+          if (!State.calendar) State.calendar = {};
+          if (!State.calendar.working_days) State.calendar.working_days = {};
+          State.calendar.working_days[d] = !!chk.checked;
+          renderPlantCalendarTab();
+        });
+      }
+    });
     document.querySelectorAll("[data-holpreset]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const [name, date] = btn.getAttribute("data-holpreset").split("|");
@@ -4825,7 +6205,47 @@
       });
     }
 
-    $("idleLogRefreshBtn").addEventListener("click", renderIdleLogTab);
+    $("idleLogRefreshBtn").addEventListener("click", () => renderIdleLogTab(false));
+    if ($("idleLogSaveBtn")) {
+      $("idleLogSaveBtn").addEventListener("click", () => {
+        const saved = syncIdleLogsToCloud(true);
+        renderIdleLogTab(false);
+        showToast(saved > 0 ? `Saved ${saved} day(s) of inactivity logs to Cloud!` : "Inactivity report is already up to date in Cloud.", "ok");
+      });
+    }
+    if ($("idleLogCsvBtn")) $("idleLogCsvBtn").addEventListener("click", exportIdleLogCsv);
+    if ($("idleLogPdfBtn")) $("idleLogPdfBtn").addEventListener("click", printIdleLogPdf);
+    document.querySelectorAll("[data-idlelogpreset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyIdleLogPreset(btn.getAttribute("data-idlelogpreset"));
+        renderIdleLogTab(false);
+      });
+    });
+    if ($("btnIdleLogFromDate")) {
+      $("btnIdleLogFromDate").addEventListener("click", () => {
+        openPcDatePicker("INACTIVITY · FROM DATE", $("idleLogFromDate").value, (iso) => {
+          $("idleLogFromDate").value = iso;
+          State.idleLogPreset = "custom";
+          syncIdleLogPresetButtons();
+          syncIdleLogDatePickerLabels();
+          renderIdleLogTab(false);
+        });
+      });
+    }
+    if ($("btnIdleLogToDate")) {
+      $("btnIdleLogToDate").addEventListener("click", () => {
+        openPcDatePicker("INACTIVITY · TO DATE", $("idleLogToDate").value, (iso) => {
+          $("idleLogToDate").value = iso;
+          State.idleLogPreset = "custom";
+          syncIdleLogPresetButtons();
+          syncIdleLogDatePickerLabels();
+          renderIdleLogTab(false);
+        });
+      });
+    }
+    ["idleLogFilterAg", "idleLogFilterCh", "idleLogFilterShift", "idleLogFilterStatus"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("change", () => renderIdleLogTab(false));
+    });
 
     // Master Save Buttons
     $("machSaveBtn").addEventListener("click", () => {
@@ -4838,7 +6258,6 @@
         delete State.machines[oldKey];
       }
       State.machines[code] = { id: code, code, name, desc, description: desc };
-      saveJson("CHERRY_PC_MACHINES", State.machines);
       if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) window.CHERRY_PC_CLOUD.config.writeMachines(State.machines);
       clearMachineInputs();
       renderMachineMasterTab();
@@ -4861,7 +6280,6 @@
         delete State.items[oldKey];
       }
       State.items[code] = { id: code, code, name, drawing_no: $("itemDrawing").value.trim(), revision_no: $("itemRev").value.trim() };
-      saveJson("CHERRY_PC_ITEMS", State.items);
       if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) window.CHERRY_PC_CLOUD.config.writeItems(State.items);
       clearItemInputs();
       renderItemMasterTab();
@@ -4885,7 +6303,6 @@
         delete State.operators[oldKey];
       }
       State.operators[id] = { id, code: id, name, phone: $("opPhone").value.trim(), desc, description: desc };
-      saveJson("CHERRY_PC_OPERATORS", State.operators);
       if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) window.CHERRY_PC_CLOUD.config.writeOperators(State.operators);
       clearOperatorInputs();
       renderOperatorMasterTab();
@@ -4909,7 +6326,6 @@
         delete State.customers[oldKey];
       }
       State.customers[code] = { id: code, code, name, email: $("custEmail").value.trim(), phone: $("custPhone").value.trim(), desc, description: desc };
-      saveJson("CHERRY_PC_CUSTOMERS", State.customers);
       if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) window.CHERRY_PC_CLOUD.config.writeCustomers(State.customers);
       clearCustomerInputs();
       renderCustomerMasterTab();
@@ -4947,7 +6363,6 @@
       }
       const entry = { mobile: mob, label: $("uaLabel").value.trim() || "Authorized User", approvedAt: Date.now() };
       State.auth.user_access[mob] = entry;
-      saveJson("CHERRY_PC_USER_ACCESS", State.auth.user_access);
       if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) {
         window.CHERRY_PC_CLOUD.auth.writeUserAccess(mob, entry);
       }
@@ -4995,7 +6410,7 @@
       else if (State.currentView === "viewSettings" && State.activeSettingsTab === "tabIdleTime") {
         renderIdleLiveAlertsSection();
       } else if (State.currentView === "viewSettings" && State.activeSettingsTab === "tabIdleLog") {
-        renderIdleLogTab();
+        renderIdleLogTab(true);
       }
     };
     tick();
@@ -5006,6 +6421,13 @@
     setupAuthEvents();
     setupTimePickerModal();
     setupDatePickerModal();
+    const defaultTodayIso = Core.getTodayIso();
+    if ($("repFromDate") && !$("repFromDate").value) $("repFromDate").value = defaultTodayIso;
+    if ($("repToDate") && !$("repToDate").value) $("repToDate").value = defaultTodayIso;
+    syncReportDatePickerLabels();
+    if ($("idleLogFromDate") && !$("idleLogFromDate").value) $("idleLogFromDate").value = defaultTodayIso;
+    if ($("idleLogToDate") && !$("idleLogToDate").value) $("idleLogToDate").value = defaultTodayIso;
+    syncIdleLogDatePickerLabels();
     wireAllEvents();
     startClockAndIdleTicker();
 
@@ -5014,8 +6436,13 @@
     setTimeout(() => {
       if ($("splashBarFill")) $("splashBarFill").style.width = "100%";
       if ($("pcSplash")) $("pcSplash").classList.add("hidden");
-      if (!State.user) showAuthGate();
-      else hideAuthGate();
+      if (!State.user || String(State.user.role || "").toLowerCase() !== "admin") {
+        State.user = null;
+        saveJson("CHERRY_PC_AUTH_SESSION", null);
+        showAuthGate();
+      } else {
+        hideAuthGate();
+      }
       refreshAllVisibleViews();
     }, 550);
   }
