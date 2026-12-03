@@ -1042,13 +1042,22 @@
                     <button type="button" class="btn btn-sm" id="btnPlantStateClosed" style="flex:1;">⏸️ Plant Closed (Emergency / Leave)</button>
                   </div>
                   <div id="plantCloseReasonWrap" style="display:none;">
-                    <label class="form-label">Closure / Leave Reason</label>
-                    <input type="text" id="plantCloseReasonInput" class="form-input" placeholder="e.g. Heavy Rain Alert, Power Maintenance, Inventory Audit" />
+                    <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; margin-bottom:10px;">
+                      <div style="flex:1.5; min-width:170px;">
+                        <label class="form-label">Closure / Leave Reason</label>
+                        <input type="text" id="plantCloseReasonInput" class="form-input" placeholder="e.g. Heavy Rain Alert, Power Maintenance, Inventory Audit" />
+                      </div>
+                      <div style="flex:1; min-width:135px;">
+                        <label class="form-label">Leave Date</label>
+                        <input type="date" id="plantCloseDateInput" class="form-input" />
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-primary" id="savePlantCloseBtn" style="width:100%;">Save Emergency / Leave</button>
                   </div>
                 </div>
 
                 <!-- Weekly Working Days -->
-                <div style="margin-bottom:16px;">
+                <div id="plantWorkingDaysWrap" style="margin-bottom:16px;">
                   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
                     <label class="form-label" style="margin-bottom:0;">Weekly Operating Days</label>
                     <div style="display:flex; gap:6px; flex-wrap:wrap;">

@@ -745,7 +745,10 @@
       if (!m) continue;
       const ag = formatAgId(m.agId || m.airgauge_id);
       const ch = formatChId(m.chId || m.channel_no);
-      const ts = m.ts || parseRecordMs(m.date, m.time, m.timestamp);
+      const recParsedMs = (m.date && m.time) ? parseRecordMs(m.date, m.time, 0) : 0;
+      const ts = (recParsedMs > 1704067200000 && recParsedMs <= nowMs + 60000)
+        ? recParsedMs
+        : (m.ts || parseRecordMs(m.date, m.time, m.timestamp));
       if (!ts || isNaN(ts)) continue;
       measWithTs.push({
         stKey: `${ag}|${ch}`,
@@ -771,15 +774,49 @@
     };
 
     // 1. Seed with stored events from Firebase for selected date range
+    //    For todayIso, Step 2 reconstructs the authoritative timeline from measurements unless measurements hit the 3000-row fetch cap mid-day.
+    const todayStartLocalMs = (() => {
+      const [yy, mm, dd] = todayIso.split("-").map((v) => parseInt(v, 10) || 0);
+      return new Date(yy, mm - 1, dd, 0, 0, 0, 0).getTime();
+    })();
+    const earliestMeasTs = measWithTs.length > 0 ? measWithTs[0].ts : 0;
+    const todayMeasurementsComplete = measurements.length < 2900 || (earliestMeasTs > 0 && earliestMeasTs <= todayStartLocalMs);
+
     dayIsos.forEach((dIso) => {
+      if (dIso === todayIso && todayMeasurementsComplete) return;
       const dayBucket = storedLogsByDate[dIso];
       if (!dayBucket || typeof dayBucket !== "object") return;
+      const calSt = (dIso === todayIso) ? isCalendarClosedForIso(dIso, calendarCfg, todayIso) : { isClosed: false };
+      if (dIso === todayIso && calSt.isClosed) return;
+
+      let todayAllowedSegs = null;
+      if (dIso === todayIso) {
+        const [yy, mm, dd] = dIso.split("-").map((v) => parseInt(v, 10) || 0);
+        const dStart = new Date(yy, mm - 1, dd, 0, 0, 0, 0).getTime();
+        todayAllowedSegs = [];
+        activeShifts.forEach((sh) => {
+          const sM = parseHmToMin(sh.start);
+          const eM = parseHmToMin(sh.end);
+          const sMs = dStart + sM * 60000;
+          let eMs = dStart + eM * 60000;
+          if (eMs <= sMs) eMs += 86400000;
+          if (sMs < nowMs) {
+            splitWindowByBreaks(sMs, Math.min(eMs, nowMs), shiftCfg).forEach((sg) => todayAllowedSegs.push(sg));
+          }
+        });
+      }
+
       Object.values(dayBucket).forEach((rawEv) => {
         if (!rawEv || typeof rawEv !== "object") return;
         const stMs = parseInt(rawEv.idleStartMs || rawEv.st, 10) || 0;
         const enMs = parseInt(rawEv.idleEndMs || rawEv.en, 10) || 0;
         const durMs = parseInt(rawEv.durationMs || rawEv.dur, 10) || Math.max(0, enMs - stMs);
         if (!stMs || !durMs) return;
+        const lmMs = parseInt(rawEv.lastActivityMs || rawEv.lm, 10) || stMs;
+        if (todayAllowedSegs) {
+          const inCurrentShiftWindow = todayAllowedSegs.some((sg) => lmMs >= sg.startMs && stMs <= sg.endMs);
+          if (!inCurrentShiftWindow) return;
+        }
         const ag = formatAgId(rawEv.ag);
         const ch = formatChId(rawEv.ch);
         addEvent({
@@ -791,7 +828,7 @@
           shiftCode: rawEv.shiftCode || rawEv.sh || "S1",
           shiftName: rawEv.shiftName || rawEv.shn || "Shift",
           limitMins: parseInt(rawEv.limitMins || rawEv.lim, 10) || 10,
-          lastActivityMs: parseInt(rawEv.lastActivityMs || rawEv.lm, 10) || stMs,
+          lastActivityMs: lmMs,
           triggerType: rawEv.triggerType || rawEv.tr || "Last Reading",
           idleStartMs: stMs,
           idleEndMs: enMs,
@@ -835,7 +872,7 @@
         }
 
         const evalStations = new Set(Object.keys(readingsByStation));
-        if (isCurrentShiftNow) {
+        if (isCurrentShiftNow || dIso === todayIso) {
           Object.keys(stationMap).forEach((sk) => evalStations.add(sk));
         }
 
@@ -870,9 +907,9 @@
             let lastCnc = fallbackCnc;
 
             // Avoid counting fake hours before the very first reading if station only started partway through the shift on a past day,
-            // EXCEPT when the gap after break end occurs AFTER the station had already started in that shift.
+            // EXCEPT on today (across shift start & breaks) or when the gap after break end occurs AFTER the station had already started in that shift.
             const startedBeforeSeg = hasReadingsInShift && allStReadings[0].ts < seg.startMs;
-            const allowInitialGap = isLiveOpenSeg || startedBeforeSeg || (segReads.length > 0 && segIdx === 0 && (segReads[0].ts - seg.startMs) > limitMs && dIso === todayIso);
+            const allowInitialGap = isLiveOpenSeg || startedBeforeSeg || (dIso === todayIso && stInfo.operational !== false);
 
             for (let ri = 0; ri < segReads.length; ri++) {
               const r = segReads[ri];
@@ -929,7 +966,7 @@
                   });
                 }
               }
-            } else if (segReads.length > 0 || startedBeforeSeg) {
+            } else if (segReads.length > 0 || startedBeforeSeg || (dIso === todayIso && stInfo.operational !== false)) {
               const tailMs = seg.endMs - cursorMs;
               if (tailMs > limitMs) {
                 addEvent({

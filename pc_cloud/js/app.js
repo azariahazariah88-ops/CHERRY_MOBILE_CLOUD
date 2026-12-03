@@ -4458,18 +4458,22 @@
     if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) {
       window.CHERRY_PC_CLOUD.config.writeIdle(State.idle);
     }
+    rebuildTodayIdleLogsInCloud();
     rebuildAlerts();
     refreshAllVisibleViews();
   }
 
   function setStationOpStatus(ag, ch, operational, reason, customNote) {
     const key = `${Core.formatAgId(ag)}|${Core.formatChId(ch)}`;
+    const wasNonOp = !!(State.stationStatus && State.stationStatus[key] && State.stationStatus[key].operational === false);
     if (!State.idle) State.idle = { idleMinutes: 10, stations: {}, operationalGrace: {} };
     if (!State.idle.operationalGrace) State.idle.operationalGrace = {};
     if (operational) {
       delete State.stationStatus[key];
-      // Reset idle timer cleanly to 0m 0s when station returns from Non-Operational
-      State.idle.operationalGrace[key] = Date.now();
+      // Reset idle timer cleanly to 0m 0s only when returning from Non-Operational
+      if (wasNonOp) {
+        State.idle.operationalGrace[key] = Date.now();
+      }
     } else {
       delete State.idle.operationalGrace[key];
       State.stationStatus[key] = { operational: false, reason: reason || "No Production", customNote: customNote || "", updatedAt: Date.now() };
@@ -4571,6 +4575,7 @@
     if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) {
       window.CHERRY_PC_CLOUD.config.writeShift(State.shift);
     }
+    rebuildTodayIdleLogsInCloud();
     rebuildAlerts();
     refreshAllVisibleViews();
   }
@@ -4579,6 +4584,7 @@
     if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase) {
       window.CHERRY_PC_CLOUD.config.writeCalendar(State.calendar);
     }
+    rebuildTodayIdleLogsInCloud();
     rebuildAlerts();
     refreshAllVisibleViews();
   }
@@ -4595,6 +4601,8 @@
     const btnClosed = $("btnPlantStateClosed");
     const reasonWrap = $("plantCloseReasonWrap");
     const reasonInput = $("plantCloseReasonInput");
+    const workingDaysWrap = $("plantWorkingDaysWrap");
+    const saveCalBtn = $("saveCalendarBtn");
 
     if (ov.is_closed) {
       if (badge) {
@@ -4606,7 +4614,13 @@
       if (btnOpen) { btnOpen.classList.remove("btn-primary"); btnOpen.style.background = ""; }
       if (btnClosed) { btnClosed.classList.add("btn-primary"); btnClosed.style.background = "#DC2626"; btnClosed.style.color = "#FFF"; }
       if (reasonWrap) reasonWrap.style.display = "block";
-      if (reasonInput) reasonInput.value = ov.reason || "";
+      if (reasonInput && document.activeElement !== reasonInput) reasonInput.value = ov.reason || "";
+      const closeDateInput = $("plantCloseDateInput");
+      if (closeDateInput && !closeDateInput.value && document.activeElement !== closeDateInput) {
+        closeDateInput.value = Core.getTodayIso();
+      }
+      if (workingDaysWrap) workingDaysWrap.style.display = "none";
+      if (saveCalBtn) saveCalBtn.style.display = "none";
     } else {
       if (badge) {
         const calSt = Core.getPlantCalendarStatus(Date.now(), cal);
@@ -4625,6 +4639,8 @@
       if (btnOpen) { btnOpen.classList.add("btn-primary"); btnOpen.style.background = ""; }
       if (btnClosed) { btnClosed.classList.remove("btn-primary"); btnClosed.style.background = ""; btnClosed.style.color = ""; }
       if (reasonWrap) reasonWrap.style.display = "none";
+      if (workingDaysWrap) workingDaysWrap.style.display = "block";
+      if (saveCalBtn) saveCalBtn.style.display = "";
     }
 
     // Working day checkboxes & active preset pill highlight
@@ -4762,6 +4778,32 @@
     return byDate;
   }
 
+  function rebuildTodayIdleLogsInCloud() {
+    const nowMs = Date.now();
+    const todayIso = Core.getTodayIso(nowMs);
+    if (!State.idleLogs) State.idleLogs = {};
+    delete State.idleLogs[todayIso];
+    const rep = Core.computeHistoricalIdleReport({
+      fromIso: todayIso,
+      toIso: todayIso,
+      measurements: State.measurements,
+      stationList: getIdleStationConfigs(),
+      shiftCfg: State.shift,
+      calendarCfg: State.calendar,
+      storedLogsByDate: State.idleLogs,
+      nowMs
+    });
+    const grouped = buildIdleLogDayPayload(rep.events);
+    const todayPayload = grouped[todayIso] || null;
+    if (todayPayload) {
+      State.idleLogs[todayIso] = todayPayload;
+    }
+    if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase && window.CHERRY_PC_CLOUD.config.writeIdleLogDay) {
+      window.CHERRY_PC_CLOUD.config.writeIdleLogDay(todayIso, todayPayload);
+    }
+    State.idleLogLastCloudSyncMs = nowMs;
+  }
+
   function syncIdleLogsToCloud(forceManual) {
     const nowMs = Date.now();
     if (!forceManual && (nowMs - (State.idleLogLastCloudSyncMs || 0)) < 45000) return 0;
@@ -4788,6 +4830,32 @@
 
     Object.keys(grouped).forEach((dIso) => {
       const existing = (State.idleLogs && State.idleLogs[dIso]) ? State.idleLogs[dIso] : {};
+      if (dIso === todayIso) {
+        const nextToday = grouped[dIso] || {};
+        const prevKeys = Object.keys(existing);
+        const nextKeys = Object.keys(nextToday);
+        let todayChanged = prevKeys.length !== nextKeys.length;
+        if (!todayChanged) {
+          todayChanged = nextKeys.some((ek) => {
+            const p = existing[ek];
+            const n = nextToday[ek];
+            if (!p || !n) return true;
+            const prevCompleted = p.er && p.er !== "Live Snapshot" && p.er !== "Ongoing (Live)";
+            const nextCompleted = n.er && n.er !== "Live Snapshot" && n.er !== "Ongoing (Live)";
+            return (p.er !== n.er && (!prevCompleted || nextCompleted))
+              || Math.abs((n.dur || 0) - (p.dur || 0)) >= (forceManual ? 1000 : 30000);
+          });
+        }
+        if (todayChanged) {
+          State.idleLogs[dIso] = nextToday;
+          if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase && window.CHERRY_PC_CLOUD.config.writeIdleLogDay) {
+            window.CHERRY_PC_CLOUD.config.writeIdleLogDay(dIso, nextToday);
+          }
+          writtenDays++;
+        }
+        return;
+      }
+
       const mergedDay = Object.assign({}, existing);
       let changed = false;
 
@@ -4834,8 +4902,13 @@
     const todayIso = Core.getTodayIso(nowMs);
     const fromEl = $("idleLogFromDate");
     const toEl = $("idleLogToDate");
-    if (fromEl && !fromEl.value) fromEl.value = todayIso;
-    if (toEl && !toEl.value) toEl.value = todayIso;
+    if (State.idleLogPreset === "today") {
+      if (fromEl && fromEl.value !== todayIso) fromEl.value = todayIso;
+      if (toEl && toEl.value !== todayIso) toEl.value = todayIso;
+    } else {
+      if (fromEl && !fromEl.value) fromEl.value = todayIso;
+      if (toEl && !toEl.value) toEl.value = todayIso;
+    }
     if (!liveTickOnly) syncIdleLogDatePickerLabels();
 
     const agSel = $("idleLogFilterAg");
@@ -6155,6 +6228,7 @@
           }
 
           rebuildFleetFromMeasurements();
+          rebuildTodayIdleLogsInCloud();
           rebuildAlerts();
           repDeleteBusy = false;
           closeReportDeleteModal();
@@ -6303,7 +6377,9 @@
       if (!State.idle.operationalGrace) State.idle.operationalGrace = {};
       const stKey = `${ag}|${ch}`;
       State.idle.stations[stKey] = { idleMinutes: mins };
-      State.idle.operationalGrace[stKey] = Date.now();
+      if (State.idle.operationalGrace && State.idle.operationalGrace[stKey]) {
+        delete State.idle.operationalGrace[stKey];
+      }
       persistIdleConfig();
       showToast(`Saved ${ag} · ${ch} idle limit: ${mins}m`, "ok");
     });
@@ -6379,9 +6455,40 @@
         const reasonInput = $("plantCloseReasonInput");
         const reason = (reasonInput && reasonInput.value.trim()) || "Plant Closed by Admin";
         State.calendar.plant_status_override = { is_closed: true, reason: reason };
+        const closeDateInput = $("plantCloseDateInput");
+        if (closeDateInput && !closeDateInput.value) closeDateInput.value = Core.getTodayIso();
         persistCalendarConfig();
         renderPlantCalendarTab();
         showToast(`Plant marked CLOSED: ${reason}`, "warn");
+      });
+    }
+    if ($("savePlantCloseBtn")) {
+      $("savePlantCloseBtn").addEventListener("click", () => {
+        if (!State.calendar) State.calendar = {};
+        const reasonInput = $("plantCloseReasonInput");
+        const dateInput = $("plantCloseDateInput");
+        const reason = (reasonInput && reasonInput.value.trim()) || "Plant Closed (Emergency / Leave)";
+        const date = (dateInput && dateInput.value) || "";
+        if (!date) { showToast("Select a valid leave date.", "err"); return; }
+        State.calendar.plant_status_override = { is_closed: true, reason };
+        if (!Array.isArray(State.calendar.holidays)) State.calendar.holidays = [];
+        const existing = State.calendar.holidays.find((h) => h && h.date === date);
+        if (existing) {
+          existing.name = reason;
+        } else {
+          State.calendar.holidays.push({ id: `hol_${Date.now()}`, date, name: reason });
+        }
+        persistCalendarConfig();
+        renderPlantCalendarTab();
+        showToast(`Saved "${reason}" (${date}) to Declared Holidays!`, "ok");
+      });
+    }
+    if ($("plantCloseReasonInput")) {
+      $("plantCloseReasonInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if ($("savePlantCloseBtn")) $("savePlantCloseBtn").click();
+        }
       });
     }
     const applyWorkingDaysPreset = (presetMap) => {
