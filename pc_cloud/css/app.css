@@ -1097,9 +1097,13 @@ input[type="password"]::-ms-clear,
 }
 .form-group:has(.custom-select-wrap.is-open),
 .form-row-2:has(.custom-select-wrap.is-open),
-.filter-field:has(.custom-select-wrap.is-open) {
+.filter-field:has(.custom-select-wrap.is-open),
+.card:has(.custom-select-wrap.is-open) {
   position: relative;
   z-index: 1500;
+}
+.rep-spc-inline .filter-field .custom-select-wrap .csw-trigger {
+  height: 34px;
 }
 .filter-field .custom-select-wrap .csw-trigger {
   height: 36px;

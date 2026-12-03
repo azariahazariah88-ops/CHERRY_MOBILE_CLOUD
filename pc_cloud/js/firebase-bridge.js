@@ -53,6 +53,20 @@
     return await res.json();
   }
 
+  async function rtdbPatch(path, data) {
+    const url = `${FIREBASE_DB_URL}/${path}.json`;
+    const res = await fetch(url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data)
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`HTTP ${res.status} patching ${path}: ${txt}`);
+    }
+    return await res.json();
+  }
+
   async function rtdbDelete(path) {
     const url = `${FIREBASE_DB_URL}/${path}.json`;
     const res = await fetch(url, { method: "DELETE" });
@@ -239,6 +253,40 @@
         // Immediately refresh measurements after upload
         pollAllOnce();
         return uploaded;
+      },
+      deleteByIds: async (ids) => {
+        const cleanIds = Array.from(new Set(
+          (Array.isArray(ids) ? ids : []).map((x) => String(x || "").trim()).filter((x) => x && !x.startsWith("LOCAL_"))
+        ));
+        if (cleanIds.length === 0) return 0;
+
+        const CHUNK_SIZE = 200;
+        for (let i = 0; i < cleanIds.length; i += CHUNK_SIZE) {
+          const chunk = cleanIds.slice(i, i + CHUNK_SIZE);
+          const patchObj = {};
+          chunk.forEach((id) => { patchObj[id] = null; });
+          try {
+            await rtdbPatch("measurements", patchObj);
+          } catch (patchErr) {
+            await Promise.all(chunk.map((id) => rtdbDelete(`measurements/${encodePathSegment(id)}`)));
+          }
+          chunk.forEach((id) => {
+            delete measCache[id];
+            prevMeasKeys.delete(id);
+            prevMeasSigs.delete(id);
+          });
+        }
+
+        try {
+          const remaining = await rtdbGet("measurements", "shallow=true");
+          if (!remaining || typeof remaining !== "object" || Object.keys(remaining).length === 0) {
+            await rtdbDelete("latest_reading").catch(() => {});
+            lastLatestSseSig = "";
+          }
+        } catch (e) {}
+
+        await pollAllOnce(true);
+        return cleanIds.length;
       }
     },
 

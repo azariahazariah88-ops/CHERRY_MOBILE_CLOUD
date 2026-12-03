@@ -2582,6 +2582,9 @@
         : `${rows.length} shortlisted record(s) (${scopeAg} · ${scopeCh}) · Tick rows or click SPC Analysis to analyze all ${rows.length}`;
     }
     if ($("repClearSelBtn")) $("repClearSelBtn").style.display = selCount > 0 ? "" : "none";
+    if ($("repDeleteBtnLbl")) {
+      $("repDeleteBtnLbl").textContent = selCount > 0 ? `Delete Selected (${selCount})` : "Delete Selected";
+    }
     if ($("repInlineSpcBtn")) {
       const targetN = selCount > 0 ? selCount : rows.length;
       const inlineText = State.reportSpcOpen
@@ -2632,7 +2635,7 @@
     chSel.value = chs.includes(curCh) ? curCh : "ALL";
 
     // Synchronize modern custom selects for all report filters
-    ["repFilterAg", "repFilterCh", "repFilterStatus", "repFilterCustomer", "repFilterOperator", "repFilterMachine", "repFilterItem"].forEach((id) => {
+    ["repFilterAg", "repFilterCh", "repFilterStatus", "repFilterCustomer", "repFilterOperator", "repFilterMachine", "repFilterItem", "spcSubgroupSel"].forEach((id) => {
       if ($(id)) syncCustomSelect(id);
     });
 
@@ -3149,13 +3152,8 @@
         </div>`;
 
     } else if (chartType === "overall") {
-      badgeEl.textContent = "EXPANDED VIEW · OVERALL DATA";
-      badgeEl.className = "badge badge-primary";
-      titleEl.textContent = "Overall Shortlisted Data Graph (Run Chart)";
-      subEl.textContent = `All ${rows.length} shortlisted readings in sequence with Nominal, Tolerance & Control Bands`;
-      metaEl.textContent = `Nominal: ${spc.hasTol ? fmt4(spc.nominal) : "--"} | LSL: ${spc.hasTol ? fmt4(spc.lsl) : "--"} | USL: ${spc.hasTol ? fmt4(spc.usl) : "--"}`;
-
-      const pts = rows.map((r, i) => ({
+      const WIN_SIZE = 20;
+      const allPts = rows.map((r, i) => ({
         idx: i + 1,
         val: parseFloat(r.reading),
         status: r.status,
@@ -3165,17 +3163,33 @@
         drawing: r.drawing
       })).filter((p) => !isNaN(p.val));
 
-      const refDraw = pts.length ? pts[pts.length - 1].drawing : undefined;
+      const totalPts = allPts.length;
+      const maxStart = Math.max(0, totalPts - WIN_SIZE);
+      let startIdx = maxStart;
+
+      badgeEl.textContent = "EXPANDED VIEW · OVERALL DATA";
+      badgeEl.className = "badge badge-primary";
+      titleEl.textContent = "Overall Shortlisted Data Graph (Run Chart)";
+      subEl.textContent = `${totalPts} shortlisted readings in sequence · Showing ${Math.min(WIN_SIZE, totalPts)} points per window (Nominal, Tolerance & Control Bands)`;
+      metaEl.textContent = `Nominal: ${spc.hasTol ? fmt4(spc.nominal) : "--"} | LSL: ${spc.hasTol ? fmt4(spc.lsl) : "--"} | USL: ${spc.hasTol ? fmt4(spc.usl) : "--"}`;
+
+      const refDraw = allPts.length ? allPts[allPts.length - 1].drawing : undefined;
       const tolObj = spc.hasTol ? spc : (getToleranceFor(ag, ch, refDraw) || null);
-      const chartSvg = Core.renderRunChartSvg(pts, tolObj, 1160, 440, { showValLabels: pts.length <= 60 });
 
       bodyEl.innerHTML = `
-        <div class="spc-fs-chart-box">${chartSvg}</div>
+        <div class="spc-fs-chart-box" id="spcOverallFsSvgBox" style="cursor:ew-resize;" title="Scroll horizontally across shortlisted points (20 pts / view)"></div>
+        <div class="rc-scroll-bar" style="margin-top:-6px;">
+          <button type="button" class="rc-nav-btn" id="spcOverallFsPrevBtn" title="Scroll Older (◄)">◄</button>
+          <input type="range" class="rc-scroll-slider" id="spcOverallFsSlider" min="0" max="${maxStart}" step="1" value="${startIdx}" ${maxStart <= 0 ? "disabled" : ""} />
+          <button type="button" class="rc-nav-btn" id="spcOverallFsNextBtn" title="Scroll Newer (►)">►</button>
+          <button type="button" class="rc-live-pill ${startIdx >= maxStart ? "is-live" : ""}" id="spcOverallFsLatestBtn" title="Jump to Latest 20 Points" ${maxStart <= 0 ? "disabled" : ""}>Latest</button>
+          <span class="rc-range-lbl" id="spcOverallFsRangeLbl">0 / 0 pts</span>
+        </div>
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px;">
           <div style="background:#F8FAFC; border:1px solid var(--border-light); border-radius:10px; padding:12px 14px;">
             <div style="font-size:11px; font-weight:700; color:var(--text-600); margin-bottom:4px;">Shortlisted Readings</div>
-            <div class="mono" style="font-size:20px; font-weight:900; color:var(--text-900);">${pts.length}</div>
-            <div style="font-size:10.5px; color:var(--text-500); margin-top:2px;">In-Spec: ${pts.length - spc.outOfSpec} · Out: ${spc.outOfSpec}</div>
+            <div class="mono" style="font-size:20px; font-weight:900; color:var(--text-900);">${totalPts}</div>
+            <div style="font-size:10.5px; color:var(--text-500); margin-top:2px;">In-Spec: ${totalPts - spc.outOfSpec} · Out: ${spc.outOfSpec}</div>
           </div>
           <div style="background:#F0FDF4; border:1px solid #BBF7D0; border-radius:10px; padding:12px 14px;">
             <div style="font-size:11px; font-weight:700; color:var(--emerald); margin-bottom:4px;">Grand Mean (X̄)</div>
@@ -3198,6 +3212,51 @@
             <div style="font-size:10.5px; color:var(--text-500); margin-top:2px;">Xmax − Xmin</div>
           </div>
         </div>`;
+
+      const renderOverallWindow = (nextStart) => {
+        startIdx = Math.max(0, Math.min(maxStart, Math.round(nextStart)));
+        const slice = totalPts <= WIN_SIZE ? allPts : allPts.slice(startIdx, startIdx + WIN_SIZE);
+        const endIdx = startIdx + slice.length;
+        const svgBox = $("spcOverallFsSvgBox");
+        if (svgBox) {
+          svgBox.innerHTML = Core.renderRunChartSvg(slice, tolObj, 1160, 440, { showValues: true });
+        }
+        const slider = $("spcOverallFsSlider");
+        if (slider) {
+          slider.value = String(startIdx);
+          updateSliderFill(slider, startIdx, maxStart);
+        }
+        if ($("spcOverallFsPrevBtn")) $("spcOverallFsPrevBtn").disabled = startIdx <= 0;
+        if ($("spcOverallFsNextBtn")) $("spcOverallFsNextBtn").disabled = startIdx >= maxStart;
+        if ($("spcOverallFsLatestBtn")) $("spcOverallFsLatestBtn").classList.toggle("is-live", startIdx >= maxStart);
+        if ($("spcOverallFsRangeLbl")) {
+          $("spcOverallFsRangeLbl").textContent = totalPts > 0 ? `Pts ${startIdx + 1}–${endIdx} / ${totalPts}` : "0 / 0 pts";
+        }
+      };
+
+      renderOverallWindow(startIdx);
+
+      const overallSlider = $("spcOverallFsSlider");
+      if (overallSlider) {
+        overallSlider.addEventListener("input", () => renderOverallWindow(parseInt(overallSlider.value, 10) || 0));
+      }
+      if ($("spcOverallFsPrevBtn")) {
+        $("spcOverallFsPrevBtn").addEventListener("click", () => renderOverallWindow(startIdx - 10));
+      }
+      if ($("spcOverallFsNextBtn")) {
+        $("spcOverallFsNextBtn").addEventListener("click", () => renderOverallWindow(startIdx + 10));
+      }
+      if ($("spcOverallFsLatestBtn")) {
+        $("spcOverallFsLatestBtn").addEventListener("click", () => renderOverallWindow(maxStart));
+      }
+      if ($("spcOverallFsSvgBox")) {
+        $("spcOverallFsSvgBox").addEventListener("wheel", (e) => {
+          if (maxStart <= 0) return;
+          e.preventDefault();
+          const delta = (e.deltaY > 0 || e.deltaX > 0) ? 4 : -4;
+          renderOverallWindow(startIdx + delta);
+        }, { passive: false });
+      }
     }
 
     modal.classList.add("active");
@@ -3205,6 +3264,7 @@
   }
 
   function runSpcAnalysis() {
+    if ($("spcSubgroupSel")) syncCustomSelect("spcSubgroupSel");
     const sgSize = parseInt(($("spcSubgroupSel") && $("spcSubgroupSel").value) || "5", 10) || 5;
     const shortlistedRows = getShortlistedSpcRows();
     const rows = shortlistedRows.slice().reverse(); // chronological order for subgrouping
@@ -5935,6 +5995,183 @@
       State.reportSelectedIds.clear();
       renderReportsView();
     });
+
+    // Report Delete Selected + Admin Password Verification
+    let pendingRepDeleteIds = [];
+    let repDeleteBusy = false;
+
+    function setRepDeleteError(msg) {
+      const errEl = $("repDeleteAuthErr");
+      if (!errEl) return;
+      errEl.textContent = msg || "";
+      errEl.style.display = msg ? "" : "none";
+    }
+
+    function resetRepDeletePasswordField() {
+      const inp = $("repDeletePassInput");
+      if (!inp) return;
+      inp.value = "";
+      if (inp.type !== "password") {
+        const eyeBtn = document.querySelector('.pw-eye-btn[data-eye-target="repDeletePassInput"]');
+        if (eyeBtn) eyeBtn.click();
+        else inp.type = "password";
+      }
+    }
+
+    function closeReportDeleteModal() {
+      if (repDeleteBusy) return;
+      pendingRepDeleteIds = [];
+      resetRepDeletePasswordField();
+      setRepDeleteError("");
+      if ($("repDeleteAuthModal")) $("repDeleteAuthModal").classList.remove("active");
+    }
+
+    function openReportDeleteModal() {
+      const rows = State.reportFiltered || [];
+      if (rows.length === 0) {
+        showToast("No records available to delete.", "err");
+        return;
+      }
+      const visibleIds = new Set(rows.map((r) => r.id));
+      const targetIds = Array.from(State.reportSelectedIds || []).filter((id) => visibleIds.has(id));
+      if (targetIds.length === 0) {
+        showToast("Tick at least one row (or use the Select All checkbox) to delete.", "err");
+        return;
+      }
+      if (!State.user || String(State.user.role || "").toLowerCase() !== "admin") {
+        showToast("Admin login is required to delete database records.", "err");
+        return;
+      }
+
+      pendingRepDeleteIds = targetIds;
+      if ($("repDeleteCountText")) $("repDeleteCountText").textContent = String(targetIds.length);
+      if ($("repDeleteAdminLabel")) {
+        $("repDeleteAdminLabel").textContent = State.user.email || State.user.fullName || "Admin";
+      }
+      resetRepDeletePasswordField();
+      setRepDeleteError("");
+      if ($("repDeleteConfirmBtn")) {
+        $("repDeleteConfirmBtn").disabled = false;
+        $("repDeleteConfirmBtn").textContent = "Verify & Delete";
+      }
+      if ($("repDeleteAuthModal")) $("repDeleteAuthModal").classList.add("active");
+      setTimeout(() => { if ($("repDeletePassInput")) $("repDeletePassInput").focus(); }, 40);
+    }
+
+    async function verifyAdminDeletePassword(enteredPass) {
+      const pass = String(enteredPass || "");
+      if (!pass) return false;
+      try {
+        if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase && window.CHERRY_PC_CLOUD.auth.readAll) {
+          const fresh = await window.CHERRY_PC_CLOUD.auth.readAll();
+          if (fresh) window.onCloudAuthSnapshot(fresh);
+        }
+      } catch (e) {}
+
+      const matchesAcc = (acc) => {
+        if (!acc || String(acc.role || "admin").toLowerCase() !== "admin") return false;
+        if (acc.passwordHash) {
+          return String(acc.passwordHash) === hashAuthPassword(acc.email || "", pass);
+        }
+        return String(acc.password || "") === pass;
+      };
+
+      const userEmail = State.user && State.user.email ? normalizeAuthEmail(State.user.email) : "";
+      const currentAcc = userEmail ? findAccountByEmail(userEmail) : null;
+      if (currentAcc) {
+        return matchesAcc(currentAcc);
+      }
+
+      const allAccs = Object.values((State.auth && State.auth.accounts) || {});
+      if (allAccs.length > 0) {
+        return allAccs.some(matchesAcc);
+      }
+      return pass === ADMIN_PASSKEY;
+    }
+
+    if ($("repDeleteBtn")) $("repDeleteBtn").addEventListener("click", openReportDeleteModal);
+    if ($("repDeleteCloseBtn")) $("repDeleteCloseBtn").addEventListener("click", closeReportDeleteModal);
+    if ($("repDeleteCancelBtn")) $("repDeleteCancelBtn").addEventListener("click", closeReportDeleteModal);
+    if ($("repDeleteAuthModal")) {
+      $("repDeleteAuthModal").addEventListener("click", (e) => {
+        if (e.target === $("repDeleteAuthModal")) closeReportDeleteModal();
+      });
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && $("repDeleteAuthModal") && $("repDeleteAuthModal").classList.contains("active")) {
+        closeReportDeleteModal();
+      }
+    });
+    if ($("repDeleteAuthForm")) {
+      $("repDeleteAuthForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (repDeleteBusy) return;
+        const pass = $("repDeletePassInput") ? $("repDeletePassInput").value : "";
+        if (!pass) {
+          setRepDeleteError("Please enter your Admin password.");
+          if ($("repDeletePassInput")) $("repDeletePassInput").focus();
+          return;
+        }
+        if (pendingRepDeleteIds.length === 0) {
+          closeReportDeleteModal();
+          return;
+        }
+
+        repDeleteBusy = true;
+        setRepDeleteError("");
+        const confirmBtn = $("repDeleteConfirmBtn");
+        if (confirmBtn) {
+          confirmBtn.disabled = true;
+          confirmBtn.textContent = "Verifying...";
+        }
+
+        try {
+          const valid = await verifyAdminDeletePassword(pass);
+          if (!valid) {
+            setRepDeleteError("Incorrect Admin password. Records were not deleted.");
+            if ($("repDeletePassInput")) {
+              $("repDeletePassInput").focus();
+              $("repDeletePassInput").select();
+            }
+            return;
+          }
+
+          if (confirmBtn) confirmBtn.textContent = "Deleting...";
+          const idsToDelete = pendingRepDeleteIds.slice();
+          const deleteSet = new Set(idsToDelete);
+
+          if (window.CHERRY_PC_CLOUD && window.CHERRY_PC_CLOUD.isFirebase && window.CHERRY_PC_CLOUD.measurements.deleteByIds) {
+            await window.CHERRY_PC_CLOUD.measurements.deleteByIds(idsToDelete);
+          }
+
+          State.measurements = (State.measurements || []).filter((m) => !deleteSet.has(m.id));
+          idsToDelete.forEach((id) => {
+            if (State.reportSelectedIds) State.reportSelectedIds.delete(id);
+            if (State.recordLiveArrivalMs) delete State.recordLiveArrivalMs[id];
+          });
+          if (State.measurements.length === 0) {
+            State.stationActivityMap = {};
+            syncStationActivityToCloud(true);
+          }
+
+          rebuildFleetFromMeasurements();
+          rebuildAlerts();
+          repDeleteBusy = false;
+          closeReportDeleteModal();
+          refreshAllVisibleViews();
+          showToast(`Deleted ${idsToDelete.length} record(s) permanently from database.`, "ok");
+        } catch (err) {
+          setRepDeleteError(`Database delete failed: ${err && err.message ? err.message : err}`);
+        } finally {
+          repDeleteBusy = false;
+          if (confirmBtn) {
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = "Verify & Delete";
+          }
+        }
+      });
+    }
+
     $("repSelectAllChk").addEventListener("change", (e) => {
       const rows = State.reportFiltered || [];
       if (e.target.checked) rows.forEach((r) => State.reportSelectedIds.add(r.id));

@@ -1209,8 +1209,9 @@
     svg += `<polyline fill="none" stroke="#10B981" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="${polyPts}"/>`;
 
     // 5) Tricolor point markers, value labels & X-axis indices
-    const showValLabels = o.showValues !== false && points.length <= 16;
-    const stepLbl = Math.max(1, Math.ceil(points.length / 10));
+    const maxLblPts = W >= 900 ? 22 : 16;
+    const showValLabels = o.showValues !== false && points.length <= maxLblPts;
+    const stepLbl = (W >= 900 && points.length <= maxLblPts) ? 1 : Math.max(1, Math.ceil(points.length / 10));
     points.forEach((p, i) => {
       const cx = xAt(i), cy = yAt(p.val);
       const st = String(p.status || "ACCEPTED").toUpperCase();
@@ -1220,7 +1221,7 @@
       } else if (st === "REWORK" || (hasDefinedTol && ((isShaft && p.val > usl) || (!isShaft && p.val < lsl)))) {
         fill = "#D97706";
       }
-      const r = points.length <= 16 ? 4.8 : 3.8;
+      const r = points.length <= maxLblPts ? 4.8 : 3.8;
       svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="${fill}" stroke="#FFFFFF" stroke-width="1.6"><title>#${p.idx || (i + 1)}: ${p.val.toFixed(4)} mm (${st}) · ${p.date || ""} ${p.time || ""}</title></circle>`;
       if (showValLabels) {
         const lblY = cy > (yTop + 20) ? (cy - 8) : (cy + 15);

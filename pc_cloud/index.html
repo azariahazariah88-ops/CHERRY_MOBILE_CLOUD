@@ -575,8 +575,12 @@
           <div class="card" style="padding:0; overflow:hidden;">
             <div class="rep-sel-bar">
               <span id="repActiveScopeNote">0 shortlisted record(s) · Filter or tick rows, then click SPC Analysis for detailed math</span>
-              <div style="display:flex; align-items:center; gap:8px;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                 <button type="button" class="btn btn-sm" id="repClearSelBtn" style="display:none;">Clear Selection</button>
+                <button type="button" class="btn btn-soft-danger btn-sm" id="repDeleteBtn" title="Permanently delete selected rows from Cloud Database">
+                  <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+                  <span id="repDeleteBtnLbl">Delete Selected</span>
+                </button>
                 <button type="button" class="btn btn-primary btn-sm" id="repInlineSpcBtn">
                   <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
                   <span id="repInlineSpcBtnLbl">Run SPC Analysis on Shortlisted Data</span>
@@ -630,7 +634,7 @@
                 </div>
               </div>
               <div style="display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap;">
-                <div class="filter-field" style="min-width:95px;">
+                <div class="filter-field" style="min-width:115px;">
                   <label>Subgroup n</label>
                   <select id="spcSubgroupSel" class="form-select" style="height:34px;">
                     <option value="5" selected>5</option>
@@ -1599,6 +1603,48 @@
         <button type="button" class="btn" id="usbAssignCancelBtn">Cancel</button>
         <button type="button" class="btn btn-primary" id="usbAssignConfirmBtn">Apply to USB Rows</button>
       </div>
+    </div>
+  </div>
+
+  <!-- REPORT ADMIN PASSWORD DELETE MODAL -->
+  <div class="modal-overlay" id="repDeleteAuthModal">
+    <div class="modal-card" style="max-width:430px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--border-light);">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span style="width:36px; height:36px; border-radius:10px; background:var(--cherry-soft); border:1px solid var(--cherry-border); color:var(--cherry); display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+          </span>
+          <div>
+            <div style="font-size:10px; font-weight:800; color:var(--cherry); text-transform:uppercase; letter-spacing:0.6px;">Admin Authorization</div>
+            <h3 class="card-title" style="margin:0;">Delete Database Records</h3>
+          </div>
+        </div>
+        <button type="button" class="btn btn-sm" id="repDeleteCloseBtn" aria-label="Close">✕</button>
+      </div>
+
+      <div id="repDeleteSummaryBox" style="background:var(--cherry-soft); border:1px solid var(--cherry-border); border-radius:10px; padding:10px 12px; margin-bottom:14px; font-size:12.5px; color:var(--cherry-dark); font-weight:600; line-height:1.45;">
+        Permanently delete <b id="repDeleteCountText">0</b> selected record(s) from the Cloud Database? This action cannot be undone.
+      </div>
+
+      <form id="repDeleteAuthForm">
+        <div class="form-group" style="margin-bottom:8px;">
+          <label class="form-label" for="repDeletePassInput">
+            <span>Enter Admin Password</span>
+            <span id="repDeleteAdminLabel" style="font-weight:700; color:var(--text-500); text-transform:none; letter-spacing:0;">Admin</span>
+          </label>
+          <div class="pw-input-wrap">
+            <input type="password" id="repDeletePassInput" class="form-input has-eye" autocomplete="current-password" placeholder="Enter your Admin password..." required />
+            <button type="button" class="pw-eye-btn" data-eye-target="repDeletePassInput" aria-label="Show password" title="Show / Hide Password">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="repDeleteAuthErr" style="display:none; font-size:12px; font-weight:700; color:var(--cherry); margin-bottom:10px;"></div>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+          <button type="button" class="btn" id="repDeleteCancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="repDeleteConfirmBtn">Verify &amp; Delete</button>
+        </div>
+      </form>
     </div>
   </div>
 
