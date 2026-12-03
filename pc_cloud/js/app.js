@@ -4513,13 +4513,13 @@
           <div>
             <span class="form-label">Start Time (24H)</span>
             <button type="button" class="btn shift-time-pick" data-skey="${s.key}" data-field="start" style="width:100%; justify-content:space-between; margin-top:4px; font-family:'JetBrains Mono',monospace;">
-              <span>${Core.escapeHtml(s.data.start || "06:00")}</span><span>🕒</span>
+              <span>${Core.escapeHtml(s.data.start || "06:00")}</span><svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400);"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
             </button>
           </div>
           <div>
             <span class="form-label">End Time (24H)</span>
             <button type="button" class="btn shift-time-pick" data-skey="${s.key}" data-field="end" style="width:100%; justify-content:space-between; margin-top:4px; font-family:'JetBrains Mono',monospace;">
-              <span>${Core.escapeHtml(s.data.end || "14:00")}</span><span>🕒</span>
+              <span>${Core.escapeHtml(s.data.end || "14:00")}</span><svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400);"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
             </button>
           </div>
         </div>
@@ -4616,7 +4616,7 @@
       if (reasonWrap) reasonWrap.style.display = "block";
       if (reasonInput && document.activeElement !== reasonInput) reasonInput.value = ov.reason || "";
       const closeDateInput = $("plantCloseDateInput");
-      if (closeDateInput && !closeDateInput.value && document.activeElement !== closeDateInput) {
+      if (closeDateInput && !closeDateInput.value) {
         closeDateInput.value = Core.getTodayIso();
       }
       if (workingDaysWrap) workingDaysWrap.style.display = "none";
@@ -4642,6 +4642,7 @@
       if (workingDaysWrap) workingDaysWrap.style.display = "block";
       if (saveCalBtn) saveCalBtn.style.display = "";
     }
+    syncCalendarDatePickerLabels();
 
     // Working day checkboxes & active preset pill highlight
     ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].forEach((d) => {
@@ -5616,6 +5617,10 @@
     syncDateRangeLabelPair("idleLogFromDate", "idleLogToDate", "lblIdleLogFromDate", "lblIdleLogToDate", "Today");
   }
 
+  function syncCalendarDatePickerLabels() {
+    syncDateRangeLabelPair("plantCloseDateInput", "holidayDateInput", "lblPlantCloseDate", "lblHolidayDate", "Select Date");
+  }
+
   function renderPcCalendarGrid() {
     if ($("pcCalMonthYearLabel")) {
       $("pcCalMonthYearLabel").textContent = `${PC_MONTH_NAMES[DatePicker.viewMonth] || ""} ${DatePicker.viewYear}`;
@@ -6516,11 +6521,28 @@
         });
       }
     });
+    if ($("btnPlantCloseDate")) {
+      $("btnPlantCloseDate").addEventListener("click", () => {
+        openPcDatePicker("EMERGENCY / LEAVE DATE", $("plantCloseDateInput").value, (iso) => {
+          $("plantCloseDateInput").value = iso || "";
+          syncCalendarDatePickerLabels();
+        });
+      });
+    }
+    if ($("btnHolidayDate")) {
+      $("btnHolidayDate").addEventListener("click", () => {
+        openPcDatePicker("COMPANY HOLIDAY DATE", $("holidayDateInput").value, (iso) => {
+          $("holidayDateInput").value = iso || "";
+          syncCalendarDatePickerLabels();
+        });
+      });
+    }
     document.querySelectorAll("[data-holpreset]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const [name, date] = btn.getAttribute("data-holpreset").split("|");
         if ($("holidayNameInput")) $("holidayNameInput").value = name;
         if ($("holidayDateInput")) $("holidayDateInput").value = date;
+        syncCalendarDatePickerLabels();
       });
     });
     if ($("addHolidayBtn")) {
@@ -6783,6 +6805,7 @@
     if ($("idleLogFromDate") && !$("idleLogFromDate").value) $("idleLogFromDate").value = defaultTodayIso;
     if ($("idleLogToDate") && !$("idleLogToDate").value) $("idleLogToDate").value = defaultTodayIso;
     syncIdleLogDatePickerLabels();
+    syncCalendarDatePickerLabels();
     wireAllEvents();
     startClockAndIdleTicker();
 

@@ -1006,12 +1006,12 @@
                 <div class="form-row-2" style="margin-bottom:12px;">
                   <div class="form-group" style="margin-bottom:0;">
                     <label class="form-label">Start Time (24H)</label>
-                    <button type="button" class="btn" id="btnBrkStart" style="justify-content:space-between; font-family:'JetBrains Mono',monospace;"><span id="lblBrkStart">13:00</span><span>🕒</span></button>
+                    <button type="button" class="btn" id="btnBrkStart" style="justify-content:space-between; font-family:'JetBrains Mono',monospace;"><span id="lblBrkStart">13:00</span><svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400);"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg></button>
                     <input type="hidden" id="brkStartVal" value="13:00" />
                   </div>
                   <div class="form-group" style="margin-bottom:0;">
                     <label class="form-label">End Time (24H)</label>
-                    <button type="button" class="btn" id="btnBrkEnd" style="justify-content:space-between; font-family:'JetBrains Mono',monospace;"><span id="lblBrkEnd">13:45</span><span>🕒</span></button>
+                    <button type="button" class="btn" id="btnBrkEnd" style="justify-content:space-between; font-family:'JetBrains Mono',monospace;"><span id="lblBrkEnd">13:45</span><svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400);"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg></button>
                     <input type="hidden" id="brkEndVal" value="13:45" />
                   </div>
                 </div>
@@ -1049,7 +1049,11 @@
                       </div>
                       <div style="flex:1; min-width:135px;">
                         <label class="form-label">Leave Date</label>
-                        <input type="date" id="plantCloseDateInput" class="form-input" />
+                        <button type="button" id="btnPlantCloseDate" class="btn date-trigger-btn rep-trigger-btn">
+                          <span id="lblPlantCloseDate">Select Date</span>
+                          <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400);"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                        </button>
+                        <input type="hidden" id="plantCloseDateInput" value="" />
                       </div>
                     </div>
                     <button type="button" class="btn btn-primary" id="savePlantCloseBtn" style="width:100%;">Save Emergency / Leave</button>
@@ -1110,7 +1114,11 @@
                 <div style="display:flex; gap:8px; margin-bottom:12px; align-items:flex-end; flex-wrap:wrap;">
                   <div style="flex:1; min-width:130px;">
                     <label class="form-label">Holiday Date</label>
-                    <input type="date" id="holidayDateInput" class="form-input" />
+                    <button type="button" id="btnHolidayDate" class="btn date-trigger-btn rep-trigger-btn">
+                      <span id="lblHolidayDate">Select Date</span>
+                      <svg class="rep-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-400);"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                    </button>
+                    <input type="hidden" id="holidayDateInput" value="" />
                   </div>
                   <div style="flex:1.5; min-width:150px;">
                     <label class="form-label">Holiday Name</label>
