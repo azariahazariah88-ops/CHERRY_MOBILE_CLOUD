@@ -794,19 +794,8 @@
              PAGE 7: SETTINGS & MASTERS HUB (SettingsPage + All Masters)
              ======================================================== -->
         <section class="page-view" id="viewSettings">
-          <!-- SETTINGS 2-TIER CATEGORY & TAB NAVIGATION -->
+          <!-- SETTINGS TAB NAVIGATION -->
           <div class="settings-group-nav">
-            <div class="settings-category-switch" id="settingsCatSwitch">
-              <button type="button" class="settings-cat-btn active" data-scat="catComponent" id="btnCatComponent">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
-                Component Settings
-              </button>
-              <button type="button" class="settings-cat-btn" data-scat="catGeneral" id="btnCatGeneral">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                General Settings
-              </button>
-            </div>
-
             <!-- SUB-TABS: COMPONENT SETTINGS -->
             <div class="settings-tabs-bar settings-subbar" id="subbarComponent" data-cat-bar="catComponent">
               <button type="button" class="settings-tab-pill active" data-stab="tabItemMaster">Item Master</button>
@@ -909,53 +898,72 @@
             </div>
           </div>
 
-          <!-- SUBTAB 2: IDLE TIME & OPERATIONAL STATUS (Clean 4-Part Layout) -->
+          <!-- SUBTAB 2: IDLE TIME & OPERATIONAL STATUS -->
           <div class="settings-subpane" id="tabIdleTime">
-            <div class="kpi-grid-2">
-              <div class="kpi-card" style="background:var(--emerald-soft); border-color:var(--emerald-border);">
+            <div class="kpi-grid-2 idle-kpi-row">
+              <div class="kpi-card idle-kpi-card" style="background:var(--emerald-soft); border-color:var(--emerald-border);">
                 <div class="kpi-lbl" style="color:var(--emerald);">● Active Stations</div>
                 <div class="kpi-val" style="color:var(--emerald);" id="idlePageActiveVal">0</div>
               </div>
-              <div class="kpi-card" style="background:var(--cherry-soft); border-color:var(--cherry-border);">
+              <div class="kpi-card idle-kpi-card" style="background:var(--cherry-soft); border-color:var(--cherry-border);">
                 <div class="kpi-lbl" style="color:var(--cherry);">● Idle Stations</div>
                 <div class="kpi-val" style="color:var(--cherry);" id="idlePageIdleVal">0</div>
               </div>
             </div>
 
-            <div class="grid-master-split">
-              <div class="card" style="min-width:0; box-sizing:border-box;">
-                <div class="card-head"><h3 class="card-title">Set Idle Limit</h3></div>
-                <div class="form-row-2">
-                  <div class="form-group"><label class="form-label">Air Gauge</label><select id="idleAgSelect" class="form-select"></select></div>
-                  <div class="form-group"><label class="form-label">Channel</label><select id="idleChSelect" class="form-select"></select></div>
+            <div class="card idle-setup-card">
+              <div class="card-head" style="margin-bottom:12px;">
+                <div>
+                  <h3 class="card-title">Set Idle Limit</h3>
+                  <div class="card-sub">Select a station, choose minutes or a quick preset, and save</div>
                 </div>
-                <div class="form-group">
-                  <label class="form-label">Idle Time Limit (Minutes)</label>
-                  <input type="number" min="1" max="180" id="idleMinsInput" class="form-input mono" value="10" />
-                  <div class="preset-chips-6">
-                    <button type="button" class="preset-chip" data-idlepreset="1">1m</button>
-                    <button type="button" class="preset-chip" data-idlepreset="3">3m</button>
-                    <button type="button" class="preset-chip" data-idlepreset="5">5m</button>
-                    <button type="button" class="preset-chip active" data-idlepreset="10">10m</button>
-                    <button type="button" class="preset-chip" data-idlepreset="15">15m</button>
-                    <button type="button" class="preset-chip" data-idlepreset="30">30m</button>
+              </div>
+              <div class="idle-setup-bar">
+                <div class="form-group idle-setup-field">
+                  <label class="form-label">Air Gauge</label>
+                  <select id="idleAgSelect" class="form-select"></select>
+                </div>
+                <div class="form-group idle-setup-field">
+                  <label class="form-label">Channel</label>
+                  <select id="idleChSelect" class="form-select"></select>
+                </div>
+                <div class="form-group idle-setup-limit-group">
+                  <label class="form-label">Idle Limit (Min)</label>
+                  <div class="idle-limit-input-row">
+                    <input type="number" min="1" max="180" id="idleMinsInput" class="form-input mono idle-mins-inp" value="10" />
+                    <div class="preset-chips-6 idle-preset-row">
+                      <button type="button" class="preset-chip" data-idlepreset="1">1m</button>
+                      <button type="button" class="preset-chip" data-idlepreset="3">3m</button>
+                      <button type="button" class="preset-chip" data-idlepreset="5">5m</button>
+                      <button type="button" class="preset-chip active" data-idlepreset="10">10m</button>
+                      <button type="button" class="preset-chip" data-idlepreset="15">15m</button>
+                      <button type="button" class="preset-chip" data-idlepreset="30">30m</button>
+                    </div>
                   </div>
                 </div>
-                <button type="button" class="btn btn-primary" style="width:100%;" id="idleSaveLimitBtn">Save Idle Limit</button>
-              </div>
-
-              <div class="card" style="min-width:0; box-sizing:border-box;">
-                <div class="card-head">
-                  <div><h3 class="card-title">Saved Station Limits &amp; Operational Status</h3><div class="card-sub">Toggle each AG &amp; CH between Operational and Non-Operational with reason</div></div>
-                  <span class="badge badge-accept" id="idleOpSummaryBadge">All Operational</span>
+                <div class="idle-setup-action">
+                  <button type="button" class="btn btn-primary" id="idleSaveLimitBtn">Save Idle Limit</button>
                 </div>
-                <div style="display:flex; flex-direction:column; gap:10px;" id="idleSavedStationsList"></div>
               </div>
             </div>
 
             <div class="card">
               <div class="card-head">
-                <div><h3 class="card-title">Idle Log</h3><div class="card-sub">Shift-aware &amp; break-excluded excess-over-limit inactivity tracking</div></div>
+                <div>
+                  <h3 class="card-title">Saved Station Limits &amp; Operational Status</h3>
+                  <div class="card-sub">Toggle each AG &amp; CH between Operational and Non-Operational with reason</div>
+                </div>
+                <span class="badge badge-accept" id="idleOpSummaryBadge">All Operational</span>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:8px;" id="idleSavedStationsList"></div>
+            </div>
+
+            <div class="card" style="margin-bottom:0;">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">Idle Log</h3>
+                  <div class="card-sub">Shift-aware &amp; break-excluded excess-over-limit inactivity tracking</div>
+                </div>
                 <button type="button" class="btn btn-primary btn-sm" data-stab-jump="tabIdleLog">Open Inactive Data Log →</button>
               </div>
               <div id="idleLiveAlertsList" style="display:flex; flex-direction:column; gap:8px;"></div>

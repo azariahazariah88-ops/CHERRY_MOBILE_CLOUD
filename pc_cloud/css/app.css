@@ -1990,41 +1990,6 @@ th.rep-th-sortable.is-active-sort .sort-icon {
   gap: 12px;
 }
 
-.settings-category-switch {
-  display: inline-flex;
-  background: #F1F5F9;
-  border: 1px solid var(--border-light);
-  border-radius: 14px;
-  padding: 4px;
-  gap: 4px;
-  width: fit-content;
-}
-
-.settings-cat-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 18px;
-  border-radius: 10px;
-  border: none;
-  background: transparent;
-  color: var(--text-600);
-  font-size: 13px;
-  font-weight: 800;
-  cursor: pointer;
-  transition: all 0.16s ease;
-}
-
-.settings-cat-btn:hover {
-  color: var(--text-900);
-}
-
-.settings-cat-btn.active {
-  background: #FFFFFF;
-  color: var(--cherry-dark);
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
-}
-
 .settings-tabs-bar {
   display: flex;
   flex-wrap: wrap;
@@ -2138,11 +2103,11 @@ th.rep-th-sortable.is-active-sort .sort-icon {
 .saved-station-item {
   border: 1.5px solid var(--border-light);
   background: #FFFFFF;
-  border-radius: 13px;
-  padding: 12px 14px;
+  border-radius: 12px;
+  padding: 10px 14px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
   transition: all 0.16s ease;
 }
 
@@ -2154,6 +2119,145 @@ th.rep-th-sortable.is-active-sort .sort-icon {
 .saved-station-item:has(.custom-select-wrap.is-open) {
   position: relative;
   z-index: 1500;
+}
+
+/* Simple Horizontal Idle Time Layout */
+.idle-kpi-row {
+  margin-bottom: 14px;
+}
+
+.idle-kpi-card {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  gap: 12px;
+}
+
+.idle-kpi-card .kpi-val {
+  font-size: 22px;
+}
+
+.idle-setup-card {
+  padding: 16px 18px;
+}
+
+.idle-setup-bar {
+  display: grid;
+  grid-template-columns: minmax(145px, 1fr) minmax(145px, 1fr) minmax(300px, 1.8fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.idle-setup-field,
+.idle-setup-limit-group {
+  margin-bottom: 0;
+  min-width: 0;
+}
+
+.idle-setup-bar .form-input,
+.idle-setup-bar .form-select,
+.idle-setup-bar .csw-trigger {
+  height: 38px;
+  min-height: 38px;
+}
+
+.idle-limit-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.idle-mins-inp {
+  width: 78px;
+  flex-shrink: 0;
+  text-align: center;
+  font-weight: 700;
+}
+
+.idle-preset-row {
+  margin-top: 0;
+  flex: 1;
+  min-width: 210px;
+}
+
+.idle-preset-row .preset-chip {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+}
+
+.idle-setup-action {
+  display: flex;
+  align-items: flex-end;
+}
+
+.idle-setup-action .btn {
+  height: 38px;
+  padding: 0 18px;
+}
+
+.idle-st-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.idle-st-info {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.idle-st-machine {
+  font-size: 12.5px;
+  color: var(--text-600);
+  font-weight: 600;
+  margin-right: 2px;
+}
+
+.idle-st-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.seg-switch.is-idle-compact {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  height: 32px;
+  padding: 2px;
+  border-radius: 9px;
+}
+
+.seg-switch.is-idle-compact .seg-btn {
+  padding: 0 11px;
+  font-size: 11.5px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+@media (max-width: 1080px) {
+  .idle-setup-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .idle-setup-limit-group {
+    grid-column: 1 / -1;
+  }
+  .idle-setup-action {
+    grid-column: 1 / -1;
+  }
+  .idle-setup-action .btn {
+    width: 100%;
+  }
 }
 
 /* Modern Non-Operational Reason Row */

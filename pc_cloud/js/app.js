@@ -1167,9 +1167,6 @@
 
   function switchSettingsCategory(catKey) {
     State.activeSettingsCategory = catKey;
-    document.querySelectorAll(".settings-cat-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.getAttribute("data-scat") === catKey);
-    });
     const subComp = $("subbarComponent");
     const subGen = $("subbarGeneral");
     if (subComp) subComp.style.display = (catKey === "catComponent") ? "flex" : "none";
@@ -1195,9 +1192,6 @@
     }
     if (State.activeSettingsCategory !== catKey) {
       State.activeSettingsCategory = catKey;
-      document.querySelectorAll(".settings-cat-btn").forEach((btn) => {
-        btn.classList.toggle("active", btn.getAttribute("data-scat") === catKey);
-      });
       const subComp = $("subbarComponent");
       const subGen = $("subbarGeneral");
       if (subComp) subComp.style.display = (catKey === "catComponent") ? "flex" : "none";
@@ -4168,6 +4162,13 @@
   }
 
   // --- 7.2 Idle Time & Operational Status (Clean 4-Part Layout) ---
+  function syncIdlePresetChips(minsVal) {
+    const num = parseInt(minsVal, 10);
+    document.querySelectorAll("[data-idlepreset]").forEach((p) => {
+      p.classList.toggle("active", parseInt(p.getAttribute("data-idlepreset"), 10) === num);
+    });
+  }
+
   function renderIdleTimeTab() {
     const { results, activeCount, idleCount, nonOpCount } = evaluateAllStationsStatus();
     $("idlePageActiveVal").textContent = String(activeCount);
@@ -4222,22 +4223,22 @@
         ].join("");
 
         return `<div class="saved-station-item ${isNo ? "is-nonop" : ""}">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <div class="idle-st-main">
+            <div class="idle-st-info">
               <span class="badge badge-ag">${r.ag}</span>
               <span class="badge badge-ch">${r.ch}</span>
+              <span class="idle-st-machine">${Core.escapeHtml(resolveMachineName(r.cnc))}</span>
               <span class="badge ${r.isCustomLimit ? "badge-reject" : "badge-accept"} mono">${r.limitMins}m</span>
               <span class="badge mono" data-idle-timer="${r.ag}|${r.ch}" style="background:#F1F5F9; color:#334155; border-color:#CBD5E1;">0m 00s</span>
-              <span style="font-size:12px; color:var(--text-500); font-weight:600;">${Core.escapeHtml(resolveMachineName(r.cnc))}</span>
             </div>
-            <div style="display:flex; gap:5px;">
+            <div class="idle-st-controls">
+              <div class="seg-switch is-idle-compact">
+                <button type="button" class="seg-btn is-op ${!isNo ? "active" : ""}" data-opset="op" data-ag="${r.ag}" data-ch="${r.ch}">Operational</button>
+                <button type="button" class="seg-btn is-nonop ${isNo ? "active" : ""}" data-opset="nonop" data-ag="${r.ag}" data-ch="${r.ch}">Non-Operational</button>
+              </div>
               <button type="button" class="btn btn-sm idle-edit-row" data-ag="${r.ag}" data-ch="${r.ch}">Edit</button>
               ${r.isCustomLimit ? `<button type="button" class="btn btn-soft-danger btn-sm idle-del-row" data-ag="${r.ag}" data-ch="${r.ch}">Reset</button>` : ""}
             </div>
-          </div>
-          <div class="seg-switch">
-            <button type="button" class="seg-btn is-op ${!isNo ? "active" : ""}" data-opset="op" data-ag="${r.ag}" data-ch="${r.ch}">Operational</button>
-            <button type="button" class="seg-btn is-nonop ${isNo ? "active" : ""}" data-opset="nonop" data-ag="${r.ag}" data-ch="${r.ch}">Non-Operational</button>
           </div>
           ${isNo ? `
             <div class="idle-reason-row">
@@ -4260,10 +4261,15 @@
 
       listEl.querySelectorAll(".idle-edit-row").forEach((b) => {
         b.addEventListener("click", () => {
-          $("idleAgSelect").value = b.getAttribute("data-ag");
+          const ag = b.getAttribute("data-ag");
+          const ch = b.getAttribute("data-ch");
+          $("idleAgSelect").value = ag;
           renderIdleTimeTab();
-          $("idleChSelect").value = b.getAttribute("data-ch");
-          $("idleMinsInput").value = String(getStationIdleLimit(b.getAttribute("data-ag"), b.getAttribute("data-ch")).idleMinutes);
+          $("idleChSelect").value = ch;
+          const mins = getStationIdleLimit(ag, ch).idleMinutes;
+          $("idleMinsInput").value = String(mins);
+          syncIdlePresetChips(mins);
+          syncIdleTimeSelects();
           $("idleMinsInput").focus();
         });
       });
@@ -5690,9 +5696,6 @@
     document.querySelectorAll("[data-nav]").forEach((btn) => {
       btn.addEventListener("click", () => navigateTo(btn.getAttribute("data-nav"), btn.getAttribute("data-stab")));
     });
-    document.querySelectorAll(".settings-cat-btn").forEach((btn) => {
-      btn.addEventListener("click", () => switchSettingsCategory(btn.getAttribute("data-scat")));
-    });
     document.querySelectorAll(".settings-tab-pill").forEach((btn) => {
       btn.addEventListener("click", () => switchSettingsTab(btn.getAttribute("data-stab")));
     });
@@ -6038,13 +6041,21 @@
     $("idleAgSelect").addEventListener("change", renderIdleTimeTab);
     $("idleChSelect").addEventListener("change", () => {
       const ag = $("idleAgSelect").value, ch = $("idleChSelect").value;
-      if (ag && ch) $("idleMinsInput").value = String(getStationIdleLimit(ag, ch).idleMinutes);
+      if (ag && ch) {
+        const mins = getStationIdleLimit(ag, ch).idleMinutes;
+        $("idleMinsInput").value = String(mins);
+        syncIdlePresetChips(mins);
+      }
       syncIdleTimeSelects();
+    });
+    $("idleMinsInput").addEventListener("input", () => {
+      syncIdlePresetChips($("idleMinsInput").value);
     });
     document.querySelectorAll("[data-idlepreset]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        $("idleMinsInput").value = btn.getAttribute("data-idlepreset");
-        document.querySelectorAll("[data-idlepreset]").forEach((b) => b.classList.toggle("active", b === btn));
+        const val = btn.getAttribute("data-idlepreset");
+        $("idleMinsInput").value = val;
+        syncIdlePresetChips(val);
       });
     });
     $("idleSaveLimitBtn").addEventListener("click", () => {
